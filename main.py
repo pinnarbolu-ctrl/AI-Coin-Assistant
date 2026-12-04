@@ -9409,9 +9409,154 @@ PAYLOAD = (
 'AAAAAACAAR2sCgBtYW5pZmVzdC5qc29uUEsBAhQDFAAAAAgA0JKDXdRu46pWEAAAJCQAAAcAAAAAAAAAAAAAAIAB0K0KAG1haW4u'
 'cHlQSwUGAAAAABYAFgAWBQAAS74KAAAA'
 )
-if __name__ == '__main__':
-    root = pathlib.Path(tempfile.mkdtemp(prefix='radar15_'))
-    with zipfile.ZipFile(io.BytesIO(base64.b64decode(PAYLOAD))) as archive:
-        archive.extractall(root)
-    sys.path.insert(0, str(root))
-    runpy.run_path(str(root / 'main.py'), run_name='__main__')
+
+"""Read-only discovery; uses existing SQLite ticks and preserves engine archive."""
+import bisect, collections, json, math, statistics, time
+H=10800
+FEATURES={'m1':(0.2,0.5,1.0),'m3':(0.3,0.7,1.5),'m5':(0.5,1,2),'m15':(0.5,1.5,3),'m60':(-2,0,2),'rel5':(0.3,0.8,1.5),'break15':(0,0.2,0.5),'rebound60':(1,2,4),'vol5':(1.5,3,5)}
+def install(c):
+    with c.connect() as db:
+        db.executescript('create table if not exists discovery_volume(t integer,symbol text,vol real,primary key(t,symbol)); create table if not exists discovery_rules(id integer primary key,created real,rule text,unique(created,rule));')
+    original=c.sample
+    def sample():
+        original()
+        try:
+            status,body,_=c.fetch('https://api.btcturk.com/api/v2/ticker')
+            if status!=200:return
+            t=int(time.time())//60*60
+            rows=[]
+            for x in json.loads(body)['data']:
+                s=str(x.get('pair','')); v=float(x.get('volume',0) or 0)
+                if s.endswith('TRY') and v>0:rows.append((t,s,v))
+            with c.connect() as db:db.executemany('insert or ignore into discovery_volume values(?,?,?)',rows)
+        except Exception as e:print('Discovery volume:',type(e).__name__,flush=True)
+    c.sample=sample
+    c.report=lambda hours,now: report(c,hours,now)
+
+def series(rows):
+    d=collections.defaultdict(list)
+    for t,s,p in rows:d[s].append((t,p))
+    return {s:([t for t,p in v],[p for t,p in v]) for s,v in d.items()}
+def at(v,t,tol=180):
+    if not v:return None
+    ts,ps=v;i=bisect.bisect_right(ts,t)-1
+    return ps[i] if i>=0 and t-ts[i]<=tol else None
+def window(v,a,b):
+    ts,ps=v;i=bisect.bisect_left(ts,a);j=bisect.bisect_right(ts,b)
+    return ts[i:j],ps[i:j]
+def outcome(v,t,p):
+    if not v or p<=0:return None
+    ts,ps=window(v,t,t+H)
+    if not ts or ts[0]-t>180 or t+H-ts[-1]>180 or any(b-a>180 for a,b in zip(ts,ts[1:])):return None
+    r=[100*(x/p-1) for x in ps];wrong=False
+    for x in r:
+        if x>=5:break
+        if x<=-2.5:wrong=True;break
+    return max(0,max(r)),min(0,min(r)),wrong
+
+def features(v,btc,vol,t,p):
+    f={}
+    for m in (1,3,5,15,60):
+        q=at(v,t-m*60)
+        if q:f['m'+str(m)]=100*(p/q-1)
+    b=at(btc,t);b0=at(btc,t-300)
+    if b and b0 and 'm5' in f:f['rel5']=f['m5']-100*(b/b0-1)
+    ts,ps=window(v,t-900,t-60)
+    if ps and ts[0]<=t-780:f['break15']=100*(p/max(ps)-1)
+    ts,ps=window(v,t-3600,t)
+    if ps and ts[0]<=t-3420:f['rebound60']=100*(p/min(ps)-1)
+    a,b,d=at(vol,t),at(vol,t-300),at(vol,t-1800)
+    if a is not None and b is not None and d is not None and a>b>d:f['vol5']=(a-b)/((b-d)/5)
+    return f
+
+def matches(f,r):return all(k in f and f[k]>=x for k,x in r)
+def stats(rows):
+    # one observation per coin per 3h block, first qualifying observation
+    seen=set(); out=[]
+    for t,s,f,o in rows:
+        key=(s,int(t//H))
+        if key not in seen:seen.add(key);out.append(o)
+    n=len(out)
+    return n,sum(o[0]>=5 for o in out),sum(o[2] for o in out),sum(o[0]>=10 for o in out)
+def fmt(a):
+    n,w,b,h=a
+    return f'n={n} | +5 %{100*w/n:.0f} | +10 %{100*h/n:.0f} | yanlış %{100*b/n:.0f}' if n else 'n=0'
+def discovery(c,now):
+    with c.connect() as db:
+        raw=db.execute('select (t/60)*60,symbol,avg(price) from ticks where t>=? group by t/60,symbol order by 1',(now-7*86400-3600,)).fetchall()
+        vr=db.execute('select t,symbol,vol from discovery_volume where t>=? order by t',(now-7*86400-3600,)).fetchall()
+        frozen=db.execute('select created,rule from discovery_rules order by created desc limit 6').fetchall()
+    d=series(raw); volumes=series(vr);btc=d.get('BTCTRY'); rows=[]
+    for s,v in d.items():
+        for t,p in zip(*v):
+            if t%900 or t>now-H-60:continue
+            o=outcome(v,t,p)
+            if o is not None:rows.append((t,s,features(v,btc,volumes.get(s),t,p),o))
+    rows.sort(key=lambda x:x[0]); lines=['🧠 BAĞIMSIZ KEŞİF','15 motorun sinyallerinden bağımsız tüm TRY gözlemleri','15 dk aday aralığı | 3 saat ileri hedef | hacim: 24s kayan hacim farkı (yaklaşık)']
+    if not rows:return '\n'.join(lines+['Henüz tamamlanmış gözlem yok.'])
+    lines.append('Temel oran: '+fmt(stats(rows)))
+    split=rows[0][0]+(rows[-1][0]-rows[0][0])*.65
+    train=[r for r in rows if r[0]+H<split]; test=[r for r in rows if r[0]>=split]
+    if len(train)<200 or len(test)<100:return '\n'.join(lines+['Eğitim/doğrulama için veri birikiyor.'])
+    singles=[[(k,x)] for k,vals in FEATURES.items() for x in vals]; scored=[]
+    for r in singles:
+        a=stats(x for x in train if matches(x[2],r))
+        if a[0]>=30:scored.append(( (a[1]-a[2]*.5)/a[0],r))
+    best=sorted(scored,reverse=True)[:10]; candidates=[r for _,r in best]
+    for i,a in enumerate(candidates[:]):
+        for b in candidates[i+1:10]:
+            if a[0][0]!=b[0][0]:candidates.append(a+b)
+    ranked=[]
+    for r in candidates:
+        a=stats(x for x in train if matches(x[2],r))
+        if a[0]>=30:ranked.append(((a[1]-a[2]*.5)/a[0],r,a))
+    lines.append('Zaman ayrımlı doğrulama (3 saat boşluk):')
+    selected=[]
+    for _,r,a in sorted(ranked,reverse=True)[:5]:
+        b=stats(x for x in test if matches(x[2],r)); lines.append(' & '.join(f'{k}≥{v}' for k,v in r)+'\nEğitim '+fmt(a)+' | doğrulama '+fmt(b))
+        if b[0]>=20 and b[1]/b[0]>stats(test)[1]/max(1,stats(test)[0]) and b[1]>b[2]:selected.append(r)
+    if not frozen and selected:
+        with c.connect() as db:db.executemany('insert or ignore into discovery_rules(created,rule) values(?,?)',[(now,json.dumps(r)) for r in selected])
+        lines.append('Kurallar donduruldu; sonraki veride ileri test başlayacak.')
+    for created,r in frozen:
+        rule=json.loads(r); a=stats(x for x in rows if x[0]>=created and matches(x[2],rule));lines.append('İleri test '+str(rule)+': '+fmt(a))
+    return '\n'.join(lines)
+
+def report(c,hours,now):
+    start=now-hours*3600; cutoff=now-H
+    with c.connect() as db:
+        ticks=series(db.execute('select t,symbol,price from ticks where t>=? order by t',(start-H-3600,)).fetchall())
+        sig=db.execute('select engine,t,symbol,price from signals where t>=? and t<=? order by t',(start-H,now)).fetchall()
+    ranks=[]
+    for s,v in ticks.items():
+        ts,ps=window(v,start,now)
+        if ts and ts[0]-start<180 and now-ts[-1]<180:ranks.append((100*(max(ps)/ps[0]-1),s,ps[0]))
+    ranks.sort(reverse=True);top={s for _,s,_ in ranks[:5]}; top10={s for _,s,_ in ranks[:10]}
+    lines=[f'📊 {hours} SAAT | MOTOR KARŞILAŞTIRMA V2','Başarı: takip bitişi bu döneme düşen sinyaller. Yeni sinyaller ayrı.','İlk 5: dönem başına göre dönem içi tepe']
+    for gain,s,p0 in ranks[:5]:
+        hits={}
+        for e,t,sym,p in sig:
+            if sym==s and t>=start:hits.setdefault(e,100*(p/p0-1))
+        lines.append(f'{s} +%{gain:.1f}: '+(', '.join(f'{e} %{p:+.1f}' for e,p in hits.items()) or 'yok'))
+    for e in c.MAN:
+        new=[(t,s,p) for en,t,s,p in sig if en==e and t>=start]; mature=[(t,s,p) for en,t,s,p in sig if en==e and t<=cutoff]; outcomes=[]; missing=0
+        for t,s,p in mature:
+            o=outcome(ticks.get(s),t,p)
+            if o is None:missing+=1
+            else:outcomes.append(o)
+        n=len(outcomes); hits={s for t,s,p in new}; rates='/'.join(str(round(100*sum(o[0]>=h for o in outcomes)/n)) for h in (3,5,10,20,30,50)) if n else '—'
+        lines.append(f'{e}: ilk5 {len(hits&top)}/{len(top)} | ilk10 {len(hits&top10)}/{len(top10)} | yeni {len(new)} | bekleyen {sum(t>cutoff for t,s,p in new)} | n={n} | eksik {missing} | +3/5/10/20/30/50 %{rates}'+(f' | yanlış %{100*sum(o[2] for o in outcomes)/n:.0f} | tepe %{statistics.mean(o[0] for o in outcomes):.1f} | dip %{statistics.mean(o[1] for o in outcomes):.1f}' if n else ''))
+    try:lines.append(discovery(c,now))
+    except Exception as exc:lines.append('Keşif hata: '+type(exc).__name__);print(repr(exc),flush=True)
+    return '\n'.join(lines)
+
+if __name__ == "__main__":
+    import base64, io, zipfile, tempfile, pathlib, sys, importlib.util
+    root=pathlib.Path(tempfile.mkdtemp(prefix='radar15_'))
+    with zipfile.ZipFile(io.BytesIO(base64.b64decode(PAYLOAD,validate=True))) as z:
+        z.extractall(root)
+    sys.path.insert(0,str(root))
+    spec=importlib.util.spec_from_file_location('comparison_core',root/'main.py')
+    core=importlib.util.module_from_spec(spec); spec.loader.exec_module(core)
+    install(core)
+    core.main()
