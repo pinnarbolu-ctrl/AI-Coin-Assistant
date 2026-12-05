@@ -9550,6 +9550,106 @@ def report(c,hours,now):
     except Exception as exc:lines.append('Keşif hata: '+type(exc).__name__);print(repr(exc),flush=True)
     return '\n'.join(lines)
 
+
+# V3: independent sampled microstructure research; no orders.
+def install_v3(c):
+    install(c)
+    import threading, requests
+    with c.connect() as db:
+        db.execute("create table if not exists micro(t integer,symbol text,price real,bid real,ask real,imb real,vol real,primary key(t,symbol))")
+    def collect():
+        session=requests.Session(); cursor=0
+        while True:
+            try:
+                r=session.get('https://api.btcturk.com/api/v2/ticker',timeout=8); r.raise_for_status()
+                rows=r.json()['data']; t=int(time.time()); vals=[]
+                for x in rows:
+                    s=str(x.get('pair','')); p=float(x.get('last',0) or 0)
+                    if s.endswith('TRY') and p>0:vals.append((t,s,p,None,None,None,None))
+                if vals:
+                    # Rotate a bounded subset; depth and trades are not assumed available for every coin.
+                    for i in range(min(2,len(vals))):
+                        j=(cursor+i)%len(vals); a=list(vals[j]); s=a[1]
+                        try:
+                            r=session.get('https://api.btcturk.com/api/v2/orderbook',params={'pairSymbol':s,'limit':10},timeout=5); r.raise_for_status(); d=r.json()['data']
+                            bids=d['bids']; asks=d['asks']; b=sum(float(p)*float(q) for p,q in bids); k=sum(float(p)*float(q) for p,q in asks)
+                            a[3:6]=[float(bids[0][0]),float(asks[0][0]),b/(b+k) if b+k else None]
+                        except Exception:pass
+                        try:
+                            r=session.get('https://api.btcturk.com/api/v2/trades',params={'pairSymbol':s,'last':100},timeout=5); r.raise_for_status(); d=r.json()['data']; trades=[]
+                            for x in d:
+                                tt=float(x['date']); tt=tt/1000 if tt>1e12 else tt
+                                trades.append((tt,float(x['price'])*float(x['amount'])))
+                            # Only label a complete minute if returned history covers its beginning.
+                            if trades and min(x[0] for x in trades)<=t-60:a[6]=sum(v for tt,v in trades if t-60<tt<=t)
+                        except Exception:pass
+                        vals[j]=tuple(a)
+                    cursor+=2
+                    with c.connect() as db:
+                        db.executemany('insert or ignore into micro values(?,?,?,?,?,?,?)',vals)
+                        db.execute('delete from micro where t<?',(t-3*86400,))
+            except Exception as exc:print('V3 collector:',type(exc).__name__,flush=True)
+            time.sleep(5)
+    threading.Thread(target=collect,daemon=True).start()
+    old=c.report
+    def combined(hours,now):
+        base=old(hours,now)
+        try:return base+'\n'+micro_report(c,hours,now)
+        except Exception as exc:return base+'\nV3 hata: '+type(exc).__name__
+    c.report=combined
+
+def micro_report(c,hours,now):
+    with c.connect() as db:
+        raw=db.execute('select t,symbol,price,bid,ask,imb,vol from micro where t>=? order by t',(now-3*86400,)).fetchall()
+        sig=db.execute('select t,symbol from signals where t>=?',(now-hours*3600,)).fetchall()
+    d=series((t,s,p) for t,s,p,*_ in raw); rows=[]; misses=[]; start=now-hours*3600
+    for s,v in d.items():
+        ts,ps=window(v,start,now)
+        if ts and ts[0]-start<180 and now-ts[-1]<180 and not any(ss==s for _,ss in sig):
+            peak=max(ps); idx=ps.index(peak); misses.append((100*(peak/ps[0]-1),s,ts[idx]))
+    seen=set()
+    for t,s,p,b,a,imb,vol in raw:
+        if t>now-H or (s,t//300) in seen:continue
+        seen.add((s,t//300)); v=d[s]; o=outcome(v,t,p)
+        if o is None:continue
+        f={}
+        for sec in (5,15,30,60,180,300,900,1800,3600):
+            q=at(v,t-sec, min(20,sec))
+            if q:f['m'+str(sec)+'s']=100*(p/q-1)
+        if imb is not None:f['imb']=imb
+        if b and a:f['spread']=100*(a-b)/p
+        if vol is not None:f['volTRY60']=vol
+        tt,pp=window(v,t,t+H); rr=[100*(x/p-1) for x in pp]
+        clean=[]
+        for target in (3,5,10,20):
+            first=next((x for x in rr if x>=target or x<=-3),None);clean.append(first is not None and first>=target)
+        rows.append((t,s,f,o,clean))
+    lines=['🧠 BAĞIMSIZ KEŞİF V3 | mikro veri','Fiyat örneği '+str(len(raw))+' | defter '+str(sum(x[5] is not None for x in raw))+' | tam 60sn hacim '+str(sum(x[6] is not None for x in raw)), '5dk aday | 3s takip | -3 önce hedef testi (sanal)']
+    for gain,s,t in sorted(misses,reverse=True)[:5]:
+        if gain>=5:lines.append(f'Kaçan {s} +%{gain:.1f}')
+    if not rows:return '\n'.join(lines+['Tamamlanan mikro gözlem bekleniyor.'])
+    split=rows[0][0]+(rows[-1][0]-rows[0][0])*.65; train=[r for r in rows if r[0]+H<split]; test=[r for r in rows if r[0]>=split]
+    def unique(rs):
+        out=[]; seen=set()
+        for r in rs:
+            key=(r[1],int(r[0]//H))
+            if key not in seen:seen.add(key);out.append(r)
+        return out
+    rules=[(k,x) for k in ('m15s','m30s','m60s','m180s','m300s') for x in (.2,.5,1)]+[('imb',x) for x in (.6,.7,.8)]+[('volTRY60',x) for x in (10000,50000,100000)]
+    for title,ix in [('Kısa +5',1),('Büyük +10',2)]:
+        def score(rs):
+            n=len(rs);return sum(r[4][ix] for r in rs)/n if n else 0
+        baseline=unique(test);lines.append(f'{title} | doğrulama baz n={len(baseline)} %{100*score(baseline):.1f}')
+        ranked=[]
+        for k,x in rules:
+            a=unique(r for r in train if r[2].get(k,float('-inf'))>=x)
+            if len(a)>=30:ranked.append((score(a),k,x,len(a)))
+        for rate,k,x,n in sorted(ranked,reverse=True)[:3]:
+            b=unique(r for r in test if r[2].get(k,float('-inf'))>=x)
+            lines.append(f'{k}>={x} | eğitim {n} %{rate*100:.1f} | test {len(b)} '+(f'%{100*score(b):.1f}' if b else '—'))
+    return '\n'.join(lines)
+
+
 if __name__ == "__main__":
     import base64, io, zipfile, tempfile, pathlib, sys, importlib.util
     root=pathlib.Path(tempfile.mkdtemp(prefix='radar15_'))
@@ -9558,5 +9658,5 @@ if __name__ == "__main__":
     sys.path.insert(0,str(root))
     spec=importlib.util.spec_from_file_location('comparison_core',root/'main.py')
     core=importlib.util.module_from_spec(spec); spec.loader.exec_module(core)
-    install(core)
+    install_v3(core)
     core.main()
