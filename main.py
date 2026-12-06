@@ -2120,4 +2120,104 @@ PAYLOAD = (
     'aWZlc3QuanNvblBLAQIUAxQAAAAIACNjhl1Ih8E+JQAAACMAAAAQAAAAAAAAAAAAAACkgXYRAAByZXF1aXJlbWVudHMudHh0UEsB'
     'AhQDFAAAAAgAI2OGXauKsTMNBQAAzggAAAkAAAAAAAAAAAAAAKSByREAAFJFQURNRS5tZFBLAQIUAxQAAAAIACNjhl3TwUw1GQAA'
     'ABcAAAAIAAAAAAAAAAAAAACkgf0WAABQcm9jZmlsZVBLAQIUAxQAAAAIADxjhl2LKhg6VQcAAG8TAAAJAAAAAAAAAAAAAACkgTwX'
-    'AAB3b3JrZXIucHlQSwECFAMUAAAACAA8Y4ZdWZ1iZfkKAQ
+    'AAB3b3JrZXIucHlQSwECFAMUAAAACAA8Y4ZdWZ1iZfkKAQD0RwQAEQAAAAAAAAAAAAAApIG4HgAAZW5naW5lcy9WMTEtMzYucHlQ'
+    'SwECFAMUAAAACAA8Y4ZdDGf5M+FAAQCnNAUAEQAAAAAAAAAAAAAApIHgKQEAZW5naW5lcy9TNDktNTQucHlQSwUGAAAAAAgACADQ'
+    'AQAA8GoCAAAA'
+)
+
+def series(rows):
+    d=collections.defaultdict(list)
+    for t,s,p in rows:d[s].append((t,p))
+    return {s:([t for t,p in v],[p for t,p in v]) for s,v in d.items()}
+
+def at(v,t,tol=180):
+    if not v:return None
+    ts,ps=v;i=bisect.bisect_right(ts,t)-1
+    return ps[i] if i>=0 and t-ts[i]<=tol else None
+
+def window(v,a,b):
+    ts,ps=v;i=bisect.bisect_left(ts,a);j=bisect.bisect_right(ts,b)
+    return ts[i:j],ps[i:j]
+
+def seed_decision(f, live, regime):
+    # Starting hypotheses, not validated probabilities. No legacy AL required.
+    def n(k):
+        try:return float(f[k]) if f[k] is not None else None
+        except (KeyError,ValueError,TypeError):return None
+    q,g,d,rad,adx,d3,d5,kal=[n(k) for k in ('kod_oneri_kalite','kod_oneri_genel_norm','devam_gucu','radar_skoru','adx','d3','d5','kalicilik_skoru')]
+    if any(x is None for x in (q,g,d,rad,adx,d3,d5,kal)) or regime=='Bilinmiyor':return None
+    if f.get('risk') is None or 'Yüksek' in str(f['risk']) or q<76 or rad<=79.27 or d3<.31 or d5<.32:return None
+    if live.get('60',-99)<=0 or live.get('300',-99)<.32 or live.get('rel5',-99)<=0:return None
+    if live.get('900',99)>6 or live.get('300',99)>3:return None
+    rel=(n('coin_btc_60') or 0)>=2.16 and (n('coin_piyasa_60') or 0)>=2.19
+    support=adx>=33.66 and (g>=83.69 or d>=71.20)
+    reasons=n('neden_ana_sayi') or 0
+    if reasons<3 or not support or kal<65:return None
+    if regime in ('Çok zayıf','Zayıf','Bozuluyor') and not (rel and q>=85 and d>=80):return None
+    if not (f.get('hacim_hizlaniyor') or f.get('lider_gucleniyor') or rel):return None
+    target=10 if g>=83.69 and d>=80 and rel and f.get('momentum_hizlaniyor') and regime in ('Güçlü','Çok güçlü','Yeni güçleniyor') else 5
+    return target
+
+def install_brain(c):
+    import threading
+    with c.connect() as db:
+        db.executescript('''create table if not exists filter_trace(engine text,t integer,symbol text,reason text,unique(engine,t,symbol,reason)); create table if not exists rescue(bucket integer,symbol text,t real,price real,failed text,unique(bucket,symbol)); create table if not exists s49_paths(engine text,t real,symbol text,price real,path text); create table if not exists v7_api(engine text,t real,symbol text,res text,status integer,n integer,elapsed real); create table if not exists v7_v12(engine text,symbol text,t real,state text,decision real,price real,reason text,sent integer,unique(engine,symbol,t)); create table if not exists brain(t integer,symbol text,price real,regime text,profile text,features text,primary key(t,symbol)); create table if not exists brain_result(t integer,symbol text,h integer,valid integer,peak real,dip real,clean5 integer,clean10 integer,clean20 integer,wrong integer,primary key(t,symbol,h));''')
+    with c.connect() as db:
+        db.execute("create table if not exists brain_features(engine text,t real,symbol text,features text)")
+        db.execute("create index if not exists brain_features_sym on brain_features(symbol,t)")
+    original=c.sample
+    def sample():
+        original()
+        now=int(time.time()); bucket=now//300*300
+        with c.connect() as db:
+            if db.execute('select 1 from brain where t>=? limit 1',(bucket,)).fetchone():return
+            d=series(db.execute('select t,symbol,price from ticks where t>=? order by t',(now-11100,)).fetchall())
+            feats={}
+            for s,v in d.items():
+                if now-v[0][-1]>45:continue
+                t,p=v[0][-1],v[1][-1]; f={}
+                for sec in (60,180,300,900,1800,3600,10800):
+                    q=at(v,t-sec,35)
+                    if q:f[str(sec)]=100*(p/q-1)
+                feats[s]=(t,p,f)
+            def breadth(k):
+                a=[f[k] for _,_,f in feats.values() if k in f]; return sum(x>0 for x in a)/len(a) if len(a)>=30 else None
+            b5,b30,b180=[breadth(k) for k in ('300','1800','10800')]; btc=feats.get('BTCTRY',(0,0,{}))[2]
+            if None in (b5,b30,b180) or '1800' not in btc:reg='Bilinmiyor'
+            elif b180<.35 and b5>.6:reg='Toparlanıyor'
+            elif b180>.65 and b5<.35:reg='Bozuluyor'
+            elif b180>.8 and b30>.65:reg='Çok güçlü'
+            elif b180>.65 and btc['1800']>=0:reg='Güçlü'
+            elif b180<.2:reg='Çok zayıf'
+            elif b180<.35:reg='Zayıf'
+            elif b5>.65 and b30>.5:reg='Yeni güçleniyor'
+            else:reg='Yatay'
+            market=[f['300'] for _,_,f in feats.values() if '300' in f]; med=statistics.median(market) if market else None
+            for s,(t,p,f) in feats.items():
+                if not all(k in f for k in ('60','300','900','3600')):continue
+                if med is not None:f['rel5']=f['300']-med
+                if '300' in btc:f['btc_rel5']=f['300']-btc['300']
+                f.update(b5=b5,b30=b30,b180=b180)
+                labels=[]
+                if .2<=f['60']<=1 and -.5<=f['300']<=1:labels.append('Erken')
+                if f['900']>=2 and f['300']>=.5:labels.append('Devam')
+                if f['60']>=.7 and f['300']>=1:labels.append('Patlama')
+                if f['3600']<=-2 and f['300']>=.5:labels.append('Dip dönüş')
+                if reg in ('Toparlanıyor','Yeni güçleniyor') and f['300']>=.5 and f.get('rel5',0)>0:labels.append('Piyasa dönüşü')
+                db.execute('insert or ignore into brain values(?,?,?,?,?,?)',(t,s,p,reg,'|'.join(labels) or 'Diğer',json.dumps(f)))
+    with c.connect() as db:
+        db.executescript("create table if not exists brain_rules(reg text,profile text,target integer,expires real,n integer,rate real,primary key(reg,profile,target)); create table if not exists brain_alert(symbol text,target integer,t real,price real,reg text,profile text,primary key(symbol,target,t));")
+    with c.connect() as db:
+        db.execute("create table if not exists brain_target_hit(symbol text, entry_t real, target integer, hit_t real, price real, sent integer default 0, primary key(symbol,entry_t,target))")
+    def track_targets(now):
+        with c.connect() as db:
+            entries=db.execute('select symbol,t,price from brain_alert where t>=? order by t',(now-48*3600,)).fetchall()
+            for sym,t,p in entries:
+                if p<=0:continue
+                for level in (3,5,7,10,15,20,30,50):
+                    hit=db.execute('select t,price from ticks where symbol=? and t>=? and t<=? and price>=? order by t limit 1',(sym,t,min(now,t+48*3600),p*(1+level/100))).fetchone()
+                    if hit:db.execute('insert or ignore into brain_target_hit values(?,?,?,?,?,0)',(sym,t,level,*hit))
+            pending=db.execute('select h.symbol,h.entry_t,h.target,h.hit_t,h.price,a.price from brain_target_hit h join brain_alert a on a.symbol=h.symbol and a.t=h.entry_t where h.sent=0 and a.t>=? order by h.hit_t,h.target',(now-48*3600,)).fetchall()
+        for sym,t,level,ht,price,entry in pending:
+            try:
+                if c.send(f'🎯 +%{level} HEDEF GÖRÜLDÜ — {sym[:-3]}\nGörülen fiyat: {price:.8g} 
