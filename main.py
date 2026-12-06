@@ -2162,6 +2162,23 @@ def seed_decision(f, live, regime):
     target=10 if g>=83.69 and d>=80 and rel and f.get('momentum_hizlaniyor') and regime in ('Güçlü','Çok güçlü','Yeni güçleniyor') else 5
     return target
 
+def independent_decision(f, regime, profiles):
+    # Price-only experimental route: no invented legacy quality or volume scores.
+    keys=('60','180','300','900','3600','rel5','btc_rel5','hold','drawdown')
+    if regime=='Bilinmiyor' or any(k not in f or not math.isfinite(f[k]) for k in keys):return None,'Bağımsız veri eksik'
+    m1,m3,m5,m15,m60,rel,btc,hold,dd=(f[k] for k in keys)
+    weak=regime in ('Çok zayıf','Zayıf','Bozuluyor')
+    if not (.15<=m1<=1.5 and .31<=m3<=2.5 and .32<=m5<=3 and m15<=6 and dd>=-.65 and hold>=.75):return None,'Bağımsız momentum/koruma'
+    if rel<(.8 if weak else .35) or btc<(.6 if weak else .2):return None,'Bağımsız göreceli güç'
+    labels=profiles.split('|')
+    if 'Dip dönüş' in labels and m60<=-2 and m5>=.7:return 5,'Bağımsız dip dönüş'
+    if 'Devam' in labels and m15>=2 and m5>=.8 and m1>=.3:
+        return (10 if rel>=1.2 and btc>=1 and m15>=3 else 5),'Bağımsız devam'
+    if 'Erken' in labels and m5>=.5 and m3>=.4:return 5,'Bağımsız erken'
+    if 'Patlama' in labels and m5>=1.2 and m3>=.8 and rel>=1:return 5,'Bağımsız patlama'
+    if 'Piyasa dönüşü' in labels and m5>=.7:return 5,'Bağımsız piyasa dönüşü'
+    return None,'Bağımsız profil uygun değil'
+
 def install_brain(c):
     import threading
     with c.connect() as db:
@@ -2205,6 +2222,10 @@ def install_brain(c):
                 if med is not None:f['rel5']=f['300']-med
                 if '300' in btc:f['btc_rel5']=f['300']-btc['300']
                 f.update(b5=b5,b30=b30,b180=b180)
+                wt,wp=window(d[s],t-300,t)
+                if len(wt)>=5 and wt[0]<=t-270 and all(b-a<=60 for a,b in zip(wt,wt[1:])) and min(wp)>0 and max(wp)>min(wp):
+                    f['hold']=(p-min(wp))/(max(wp)-min(wp))
+                    f['drawdown']=100*(p/max(wp)-1)
                 labels=[]
                 if .2<=f['60']<=1 and -.5<=f['300']<=1:labels.append('Erken')
                 if f['900']>=2 and f['300']>=.5:labels.append('Devam')
@@ -2259,13 +2280,17 @@ def install_brain(c):
                     target=seed_decision(f,live,r)
                     reason='Başlangıç uygun' if target else 'Başlangıç kriterleri geçilmedi'
                     if target:local.insert(0,(r,'Başlangıç seçici',target,0,0))
+            if not any(x[1]=='Başlangıç seçici' for x in local):
+                target,why=independent_decision(live,r,profiles)
+                reason += ' / '+why
+                if target:local.insert(0,(r,why,target,0,0))
             with c.connect() as db:db.execute('insert or replace into brain_v10_trace values(?,?,?,?)',(t,s,reason,p))
             for reg,profile,target,n,rate in local:
-                if r!=reg or (profile!='Başlangıç seçici' and profile not in profiles.split('|')):continue
+                if r!=reg or (profile!='Başlangıç seçici' and not profile.startswith('Bağımsız ') and profile not in profiles.split('|')):continue
                 with c.connect() as db:
                     if db.execute('select 1 from brain_alert where symbol=? and t>?',(s,now-48*3600)).fetchone():break
                 title='💎 KISA VADELİ FIRSAT' if target==5 else '🚀 BÜYÜK YÜKSELİŞ FIRSATI'
-                detail='Başlangıç kriterleri; doğrulama sürüyor' if n==0 else f'Geçmiş doğrulama: %{rate:.1f} | n={n}'
+                detail=('Bağımsız fiyat stratejisi; deneysel, hacim teyidi yok' if profile.startswith('Bağımsız ') else 'Başlangıç kriterleri; doğrulama sürüyor') if n==0 else f'Geçmiş doğrulama: %{rate:.1f} | n={n}'
                 try:
                     if c.send(f'{title}\n{s[:-3]} | 🟢 AL\n💰 Fiyat: {p:.8g} TL\nPiyasa: {r} | {profile}\n🎯 Hedef: +%{target}\n{detail}\nGerçek emir yok.'):
                         with c.connect() as db:db.execute('insert or ignore into brain_alert values(?,?,?,?,?,?)',(s,target,t,p,r,profile))
@@ -2298,8 +2323,8 @@ def install_brain(c):
             n=len(rs)
             if not n:return 'n=0'
             return f'n={n} | temiz +3/5/10/20 '+ '/'.join(f'%{100*sum(x[0][i] for x in rs)/n:.0f}' for i in range(4))+f' | yanlış %{100*sum(x[1] for x in rs)/n:.0f} | tepe/dip {statistics.mean(x[2] for x in rs):+.1f}/{statistics.mean(x[3] for x in rs):+.1f}'
-        lines=[f'🧠 V10 GELİŞEN AKILLI BEYİN / FIRSAT KEŞFİ | {hours} saat','1. S49 / V11 REFERANS | temiz hedef: -2.5 öncesi; örneklenmiş fiyat']
-        for name,ss in [('S49',[x[1:] for x in sig if x[0]=="S49-54"]),('V11',[x[1:] for x in sig if x[0]=="V11-36"]),('S49 V12',[x[1:4] for x in paths if x[3]=='V12']),('V10 AL',brain_signals)]:
+        lines=[f'🧠 V11 GELİŞEN AKILLI BEYİN / FIRSAT KEŞFİ | {hours} saat','1. S49 / V11 REFERANS | temiz hedef: -2.5 öncesi; örneklenmiş fiyat']
+        for name,ss in [('S49',[x[1:] for x in sig if x[0]=="S49-54"]),('V11',[x[1:] for x in sig if x[0]=="V11-36"]),('S49 V12',[x[1:4] for x in paths if x[4]=='V12']),('Yeni V11 AL',brain_signals)]:
             lines.append(f'{name} | yeni {sum(t>=start for t,s,p in ss)}')
             for h in (1,3,6,12,24,48):
                 cohort=[(t,s,p) for t,s,p in ss if start-h*3600<=t<=now-h*3600]; rs=[result(t,s,p,h) for t,s,p in cohort]; valid=[x for x in rs if x is not None]
@@ -2328,7 +2353,7 @@ def install_brain(c):
             candidates=[(t,prof,reg) for t,ss,p,reg,prof,raw in bysym[sym] if ss==sym and lo<=t<hi and prof!='Diğer' and p>0 and 100*((at(d[sym],hi) or 0)/p-1)>=5]
             if candidates:counts['brain']+=1
             if candidates:
-                ct=candidates[0][0]; cp=next(p for t,ss,p,reg,prof,raw in bysym[sym] if t==ct); lines.append(f'  Aday: {time.strftime("%H:%M:%S",time.gmtime(ct+10800))} TR | fiyat {cp:.8g} | tepeye +%{100*((at(d[sym],hi) or cp)/cp-1):.2f}')
+                ct=candidates[0][0]; cp=next(p for t,ss,p,reg,prof,raw in bysym[sym] if t==ct); _, candidate_prices=window(d[sym],ct,hi); candidate_dip=100*(min(candidate_prices)/cp-1) if candidate_prices else 0; lines.append(f'  Aday: {time.strftime("%H:%M:%S",time.gmtime(ct+10800))} TR | fiyat {cp:.8g} | tepeye +%{100*((at(d[sym],hi) or cp)/cp-1):.2f} | tepe öncesi dip %{candidate_dip:+.2f}')
             lines.append(f'{sym} +%{gain:.1f} | referans {",".join(found) or "yok"} | beyin aday {candidates[0][1]+"/"+candidates[0][2] if candidates else "yok"}')
             prior=[(t,raw) for t,ss,p,reg,prof,raw in bysym[sym] if ss==sym and lo-3600<=t<=lo]
             if prior:
@@ -2369,8 +2394,8 @@ def install_brain(c):
         lines.append(f'Veri kontrolü: geçerli {valid_count} | eksik {missing} | HTTP {api} | yeni beyin AL {alerts}')
         lines.append(f'Gerçek upstream / cache / bekleme: {upstream}')
         lines.append(f'Beyin karar engelleri (benzersiz coin): {traces}')
-        lines.append('Başlangıç seçici: S49 veya V11 teknik veri; bağımsız fiyat keşfi ayrı doğrulanır.')
-        lines.append(f'Aktif AL kuralları: {len(approved) if ready else 0} | '+('doğrulama kapısı açık' if ready else 'yeterli örnek / kapsama bekleniyor'))
+        lines.append('Başlangıç seçici + bağımsız fiyat AL yolu (deneysel); eski V11 referanstır.')
+        lines.append(f'Öğrenilmiş ek AL kuralları: {len(approved) if ready else 0} | '+('doğrulama kapısı açık' if ready else 'yeterli örnek / kapsama bekleniyor'))
         return '\n'.join(lines)
     c.report=report
 
