@@ -2220,4 +2220,144 @@ def install_brain(c):
             pending=db.execute('select h.symbol,h.entry_t,h.target,h.hit_t,h.price,a.price from brain_target_hit h join brain_alert a on a.symbol=h.symbol and a.t=h.entry_t where h.sent=0 and a.t>=? order by h.hit_t,h.target',(now-48*3600,)).fetchall()
         for sym,t,level,ht,price,entry in pending:
             try:
-                if c.send(f'🎯 +%{level} HEDEF GÖRÜLDÜ — {sym[:-3]}\nGörülen fiyat: {price:.8g} 
+                message = (
+                    f"🎯 +%{level} HEDEF GÖRÜLDÜ — {sym[:-3]}"
+                    + chr(10) + f"Görülen fiyat: {price:.8g} TL"
+                    + chr(10) + f"Giriş: {entry:.8g} | %{100*(price/entry-1):+.2f}"
+                )
+                if c.send(message):
+                    with c.connect() as db:db.execute('update brain_target_hit set sent=1 where symbol=? and entry_t=? and target=?',(sym,t,level))
+            except Exception as exc:print('Hedef Telegram error',type(exc).__name__,flush=True)
+    def live_sample():
+        sample()
+        now=time.time()
+        track_targets(now)
+        with c.connect() as db:
+            rules=db.execute('select reg,profile,target,n,rate from brain_rules where expires>? order by rate desc,n desc,target desc',(now,)).fetchall()
+            rows=db.execute('select t,symbol,price,regime,profile,features from brain where t>?',(now-45,)).fetchall()
+        for t,s,p,r,profiles,raw in rows:
+            live=json.loads(raw)
+            with c.connect() as db:
+                feature=db.execute("select features from brain_features where symbol=? and engine='S49-54' and t between ? and ? order by t desc limit 1",(s,t-180,t)).fetchone()
+                v11=db.execute("select features from brain_features where symbol=? and engine='V11-36' and t between ? and ? order by t desc limit 1",(s,t-180,t)).fetchone()
+            local=list(rules)
+            if feature:
+                f=json.loads(feature[0])
+                if abs(p/float(f['price'])-1)<=.008:
+                    if v11:
+                        vf=json.loads(v11[0]); f['lider_gucleniyor']=bool(f.get('lider_gucleniyor') or vf.get('lider_gucleniyor')); f['hacim_hizlaniyor']=bool(f.get('hacim_hizlaniyor') or vf.get('hacim_hizlaniyor'))
+                    target=seed_decision(f,live,r)
+                    if target:local.insert(0,(r,'Başlangıç seçici',target,0,0))
+            for reg,profile,target,n,rate in local:
+                if r!=reg or (profile!='Başlangıç seçici' and profile not in profiles.split('|')):continue
+                with c.connect() as db:
+                    if db.execute('select 1 from brain_alert where symbol=? and t>?',(s,now-48*3600)).fetchone():break
+                title='💎 KISA VADELİ FIRSAT' if target==5 else '🚀 BÜYÜK YÜKSELİŞ FIRSATI'
+                try:
+                    if c.send(f'{title}\n{s[:-3]} | 🟢 AL\n💰 Fiyat: {p:.8g} TL\nPiyasa: {r} | {profile}\n🎯 Hedef: +%{target}\n{('Başlangıç kriterleri; doğrulama sürüyor' if n==0 else f'Geçmiş doğrulama: %{rate:.1f} | n={n}')}\nGerçek emir yok.'):
+                        with c.connect() as db:db.execute('insert or ignore into brain_alert values(?,?,?,?,?,?)',(s,target,t,p,r,profile))
+                except Exception as exc:print('AL Telegram error',type(exc).__name__,flush=True)
+                break
+    c.sample=live_sample
+    def report(hours,now):
+        start=now-hours*3600
+        with c.connect() as db:
+            rows=db.execute('select t,symbol,price,regime,profile,features from brain where t>=? order by t',(now-10*86400,)).fetchall()
+            d=series(db.execute('select t,symbol,price from ticks where t>=? order by t',(now-10*86400,)).fetchall())
+            sig=db.execute('select engine,t,symbol,price from signals where t>=? order by t',(start-48*3600,)).fetchall()
+            paths=db.execute('select engine,t,symbol,price,path from s49_paths where t>=?',(start-48*3600,)).fetchall()
+            veto=db.execute('select engine,reason,count(distinct symbol) from filter_trace where t>=? group by engine,reason order by 3 desc',(start,)).fetchall()
+            api=db.execute('select engine,status,count(*) from v7_api where t>=? group by engine,status',(start,)).fetchall()
+            alerts=db.execute('select count(*) from brain_alert where t>=?',(start,)).fetchone()[0]
+            brain_signals=db.execute('select t,symbol,price from brain_alert where t>=?',(start-48*3600,)).fetchall()
+        def result(t,s,p,h):
+            v=d.get(s)
+            if not v or p<=0:return None
+            ts,ps=window(v,t,t+h*3600)
+            if not ts or ts[0]-t>90 or t+h*3600-ts[-1]>90 or any(b-a>90 for a,b in zip(ts,ts[1:])):return None
+            rr=[100*(x/p-1) for x in ps]
+            hits=[next((x>=k for x in rr if x>=k or x<=-2.5),False) for k in (3,5,10,20)]
+            wrong=next((x<=-2.5 for x in rr if x>=5 or x<=-2.5),False)
+            return hits,wrong,max([0]+rr),min([0]+rr)
+        def summary(rs):
+            n=len(rs)
+            if not n:return 'n=0'
+            return f'n={n} | temiz +3/5/10/20 '+ '/'.join(f'%{100*sum(x[0][i] for x in rs)/n:.0f}' for i in range(4))+f' | yanlış %{100*sum(x[1] for x in rs)/n:.0f} | tepe/dip {statistics.mean(x[2] for x in rs):+.1f}/{statistics.mean(x[3] for x in rs):+.1f}'
+        lines=[f'🧠 V9 GELİŞEN AKILLI BEYİN / FIRSAT KEŞFİ | {hours} saat','1. S49 / V11 REFERANS | temiz hedef: -2.5 öncesi; örneklenmiş fiyat']
+        for name,ss in [('S49',[x[1:] for x in sig if x[0]=="S49-54"]),('V11',[x[1:] for x in sig if x[0]=="V11-36"]),('S49 V12',[x[1:4] for x in paths if x[3]=='V12']),('V9 AL',brain_signals)]:
+            lines.append(f'{name} | yeni {sum(t>=start for t,s,p in ss)}')
+            for h in (1,3,6,12,24,48):
+                cohort=[(t,s,p) for t,s,p in ss if start-h*3600<=t<=now-h*3600]; rs=[result(t,s,p,h) for t,s,p in cohort]; valid=[x for x in rs if x is not None]
+                lines.append(f'{h}sa {summary(valid)} | eksik {len(rs)-len(valid)}')
+        lines.append('Eleme nedenleri (benzersiz coin; örtüşebilir):')
+        for e,r,n in veto[:8]:lines.append(f'{e} {r[:100]}: {n}')
+        lines.append('2A. KAÇIRILAN FIRSATLAR | dönem içi dipten sonraki tepe; geriye bakış, AL önerisi değil')
+        opportunities=[]
+        for sym,v in d.items():
+            ts,ps=window(v,start,now)
+            if len(ts)<2 or ts[0]-start>90 or now-ts[-1]>90 or any(b-a>90 for a,b in zip(ts,ts[1:])):continue
+            low=ps[0]; lt=ts[0]; best=(0,lt,lt,low)
+            for tt,pp in zip(ts,ps):
+                if pp<low:low,lt=pp,tt
+                if low>0 and 100*(pp/low-1)>best[0]:best=(100*(pp/low-1),lt,tt,low)
+            if best[0]>=5:opportunities.append((best[0],sym,*best[1:]))
+        opportunities.sort(reverse=True)
+        bysym=collections.defaultdict(list)
+        for row in rows:bysym[row[1]].append(row)
+        top=opportunities[:20]; counts=collections.Counter()
+        for gain,sym,lo,hi,price in top:
+            found=[]
+            for engine in ('S49-54','V11-36'):
+                matches=[(t,p) for e,t,ss,p in sig if e==engine and ss==sym and lo<=t<hi and p>0 and 100*((at(d[sym],hi) or 0)/p-1)>=5]
+                if matches:found.append(engine);counts[engine]+=1
+            candidates=[(t,prof,reg) for t,ss,p,reg,prof,raw in bysym[sym] if ss==sym and lo<=t<hi and prof!='Diğer' and p>0 and 100*((at(d[sym],hi) or 0)/p-1)>=5]
+            if candidates:counts['brain']+=1
+            lines.append(f'{sym} +%{gain:.1f} | referans {",".join(found) or "yok"} | beyin aday {candidates[0][1]+"/"+candidates[0][2] if candidates else "yok"}')
+            prior=[(t,raw) for t,ss,p,reg,prof,raw in bysym[sym] if ss==sym and lo-3600<=t<=lo]
+            if prior:
+                f=json.loads(prior[-1][1]);lines.append('  dip öncesi son kayıt: '+ ' '.join(f'{k}={f[k]:+.2f}' for k in ('60','300','900','3600','rel5') if isinstance(f.get(k),(int,float))))
+        lines.append(f'İlk {len(top)} fırsat | S49 {counts["S49-54"]} | V11 {counts["V11-36"]} | beyin aday {counts["brain"]} (AL değil)')
+        lines.append('2. YENİ BEYİN NASIL OLMALI? | 3sa profil / rejim')
+        groups=collections.defaultdict(list); last={}; missing=0
+        # chronological split, 3h embargo, nonoverlapping observations per coin/profile
+        history=max(now-7*86400, rows[0][0] if rows else now)
+        cut=history+(now-history)*.6
+        for t,s,p,reg,profiles,raw in rows:
+            if t>now-10800 or t<now-7*86400 or cut-10800<t<cut:continue
+            for profile in profiles.split('|'):
+                key=(s,reg,profile)
+                if t-last.get(key,-1e20)<10800:continue
+                last[key]=t
+                o=result(t,s,p,3)
+                if o is None:missing+=1;continue
+                groups[(reg,profile,'train' if t<cut else 'test')].append(o)
+        lines.append('3. ÖĞRENİLENLER | zamansal %60 eğitim / %40 doğrulama; 3sa boşluk')
+        approved=[]
+        for reg,profile in sorted({(r,p) for r,p,k in groups}):
+            tr=groups[reg,profile,'train']; te=groups[reg,profile,'test']
+            if len(tr)+len(te)<5:continue
+            lines.append(f'{reg}/{profile}: eğitim {summary(tr)} | test {summary(te)}')
+            if reg=='Bilinmiyor' or profile=='Diğer' or min(len(tr),len(te))<30:continue
+            for target,i in ((5,1),(10,2),(20,3)):
+                rates=[sum(x[0][i] for x in q)/len(q) for q in (tr,te)]
+                wrong=max(sum(not x[0][i] and x[3]<=-2.5 for x in q)/len(q) for q in (tr,te))
+                if min(rates)>=.60 and wrong<=.20:
+                    approved.append((reg,profile,target,now+86400,len(te),100*rates[1]));lines.append(f'AL kuralı adayı: {reg}/{profile} +{target} | test %{100*rates[1]:.0f}')
+        # enable only after full seven-day history and no major coverage gaps in candidate observations
+        valid_count=sum(map(len,groups.values())); ready=bool(rows and valid_count and missing/(valid_count+missing)<=.05)
+        with c.connect() as db:
+            db.execute('delete from brain_rules')
+            if ready:db.executemany('insert into brain_rules values(?,?,?,?,?,?)',approved)
+            db.execute('delete from brain_features where t<?',(now-11*86400,));db.execute('delete from ticks where t<?',(now-11*86400,));db.execute('delete from brain where t<?',(now-11*86400,))
+        lines.append(f'Veri kontrolü: geçerli {valid_count} | eksik {missing} | HTTP {api} | yeni beyin AL {alerts}')
+        lines.append('Başlangıç seçici kuralı açık; S49 teknik özellikleri gerekli. V11 destekleyici. Yeni keşifler ayrı doğrulanır.')
+        lines.append(f'Aktif AL kuralları: {len(approved) if ready else 0} | '+('doğrulama kapısı açık' if ready else 'yeterli örnek / kapsama bekleniyor'))
+        return '\n'.join(lines)
+    c.report=report
+
+if __name__=='__main__':
+    import base64,io,zipfile,tempfile,pathlib,sys,importlib.util
+    root=pathlib.Path(tempfile.mkdtemp(prefix='brain8_'))
+    with zipfile.ZipFile(io.BytesIO(base64.b64decode(PAYLOAD,validate=True))) as z:z.extractall(root)
+    sys.path.insert(0,str(root)); spec=importlib.util.spec_from_file_location('brain_core',root/'main.py'); core=importlib.util.module_from_spec(spec); spec.loader.exec_module(core)
+    install_brain(core); core.main()
