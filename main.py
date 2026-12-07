@@ -1,4 +1,4 @@
-# V14 Akilli Beyin - tek dosya, yeniden paketlenmis surum
+# V15 Akilli Beyin - tek dosya, yeniden paketlenmis surum
 
 import bisect, collections, json, math, statistics, time
 
@@ -2302,6 +2302,39 @@ def install_brain(c):
         db.execute("create table if not exists brain_v13_audit(t real,symbol text,price real,reg text,profile text,features text,reason text,volume real,continuity integer,primary key(t,symbol))")
     def audit(t,s,p,r,profile,live,reason,vol=None):
         with c.connect() as db:db.execute('insert or replace into brain_v13_audit values(?,?,?,?,?,?,?,?,?)',(t,s,p,r,profile,json.dumps(live),reason,vol[0] if vol else None,vol[1] if vol else None))
+    with c.connect() as db:
+        db.execute("create table if not exists brain_v15_research(t real,symbol text,price real,reg text,profile text,features text,primary key(t,symbol))")
+    research_last={}
+    def research(rows,now):
+        # Rotate across all profiles, including controls; bounded public API load.
+        eligible=sorted(rows,key=lambda x:(research_last.get(x[1],0),x[1]))
+        for t,s,p,r,prof,raw in eligible[:4]:
+            if now-research_last.get(s,0)<60:continue
+            research_last[s]=now
+            f=json.loads(raw)
+            try:
+                if '60' in f and '180' in f:f['accel']=f['60']-f['180']/3
+                status,body,_=c.fetch('https://api.btcturk.com/api/v2/orderbook?pairSymbol='+s+'&limit=10')
+                if status==200:
+                    book=json.loads(body)['data']; bids=book['bids'][:10]; asks=book['asks'][:10]
+                    b=sum(float(x[0])*float(x[1]) for x in bids); a=sum(float(x[0])*float(x[1]) for x in asks)
+                    if b>0 and a>0:f['book_ratio']=b/a
+                    bid=float(bids[0][0]); ask=float(asks[0][0])
+                    if 0<bid<=ask and abs(ask/p-1)<=.005:f['spread']=100*(ask/bid-1); p=ask
+                status,body,_=c.fetch('https://api.btcturk.com/api/v2/trades?pairSymbol='+s+'&last=50')
+                if status==200:
+                    trades=json.loads(body)['data']; trades=sorted(trades,key=lambda x:float(x['date']))
+                    up=down=0.; prev=None
+                    for x in trades:
+                        price=float(x['price']); amount=float(x['amount'])
+                        if prev is not None and price>prev:up+=price*amount
+                        elif prev is not None and price<prev:down+=price*amount
+                        prev=price
+                    if up+down>0:f['tick_buy_proxy']=up/(up+down)
+                vol=volume_confirmation(c,s,now)
+                if vol:f['volume_ratio'],f['volume_cont']=vol
+            except Exception as exc:print('Research data',type(exc).__name__,flush=True)
+            with c.connect() as db:db.execute('insert or ignore into brain_v15_research values(?,?,?,?,?,?)',(now,s,p,r,prof,json.dumps(f)))
     volume_attempts={}
     def live_sample():
         sample()
@@ -2311,6 +2344,7 @@ def install_brain(c):
             rules=db.execute('select reg,profile,target,n,rate from brain_rules where expires>? order by rate desc,n desc,target desc',(now,)).fetchall()
             rows=db.execute('select t,symbol,price,regime,profile,features from brain where t>?',(now-45,)).fetchall()
         rows.sort(key=lambda row: (json.loads(row[5]).get('rel5',-99),json.loads(row[5]).get('hold',0)),reverse=True)
+        research(rows,now)
         checks=0
         for t,s,p,r,profiles,raw in rows:
             live=json.loads(raw)
@@ -2414,7 +2448,7 @@ def install_brain(c):
             n=len(rs)
             if not n:return 'n=0'
             return f'n={n} | temiz +3/5/10/20 '+ '/'.join(f'%{100*sum(x[0][i] for x in rs)/n:.0f}' for i in range(4))+f' | yanlış %{100*sum(x[1] for x in rs)/n:.0f} | tepe/dip {statistics.mean(x[2] for x in rs):+.1f}/{statistics.mean(x[3] for x in rs):+.1f}'
-        lines=[f'🧠 V14 GELİŞEN AKILLI BEYİN / SEÇİCİ FIRSAT | {hours} saat','1. S49 / V11 REFERANS | temiz hedef: -2.5 öncesi; örneklenmiş fiyat']
+        lines=[f'🧠 V15 GELİŞEN AKILLI BEYİN / SEÇİCİ FIRSAT | {hours} saat','1. S49 / V11 REFERANS | temiz hedef: -2.5 öncesi; örneklenmiş fiyat']
         for name,ss in [('S49',[x[1:] for x in sig if x[0]=="S49-54"]),('V11',[x[1:] for x in sig if x[0]=="V11-36"]),('S49 V12',[x[1:4] for x in paths if x[4]=='V12']),('Yeni beyin AL (geçmiş dahil)',brain_signals)]:
             lines.append(f'{name} | yeni {sum(t>=start for t,s,p in ss)}')
             for h in (1,3,6,12,24,48):
@@ -2478,6 +2512,31 @@ def install_brain(c):
         for gain,sym,lo,hi,price in top:
             aa=[(reason,prof) for t,s,p,r,prof,raw,reason,vol,cont in audits if s==sym and lo<=t<hi]
             lines.append(f'{sym}: '+str(collections.Counter(aa).most_common(5)))
+        lines.append('V15 | Kombinasyon araştırması (gölge; canlı AL kuralları değişmedi)')
+        with c.connect() as db:
+            research_rows=db.execute('select t,symbol,price,reg,profile,features from brain_v15_research where t>=? order by t',(now-7*86400,)).fetchall()
+            db.execute('delete from brain_v15_research where t<?',(now-11*86400,))
+        tests=[('Hızlanma',lambda f:f.get('accel',-99)>=.15),('Defter dengesi',lambda f:f.get('book_ratio',0)>=1.5),('İşlem fiyat yönü (yaklaşık)',lambda f:f.get('tick_buy_proxy',0)>=.65),('Hacim sürekliliği',lambda f:f.get('volume_ratio',0)>=2 and f.get('volume_cont',0)>=3),('Fiyat koruma',lambda f:f.get('hold',0)>=.9 and f.get('drawdown',-99)>=-.3),('Bağımsız güç',lambda f:f.get('rel5',-99)>=.8 and f.get('btc_rel5',-99)>=.5)]
+        import itertools
+        combos=[(name,[fn]) for name,fn in tests]+[(a[0]+' + '+b[0],[a[1],b[1]]) for a,b in itertools.combinations(tests,2)]
+        lines.append('İşlem fiyat yönü gerçek agresif alıcı oranı değildir. Eksik veri eşik geçmez.')
+        for h,target,idx in ((3,5,1),(24,10,2),(48,20,3)):
+            cut=(research_rows[0][0]+(now-h*3600-research_rows[0][0])*.6) if research_rows else now
+            cohort=[]; last={}
+            for t,s,p,r,prof,raw in research_rows:
+                if t>now-h*3600 or cut-h*3600<t<cut or t-last.get(s,-1e20)<h*3600:continue
+                o=result(t,s,p,h)
+                if o is None:continue
+                last[s]=t; cohort.append((t<cut,json.loads(raw),o))
+            lines.append(f'{h}sa +%{target} | tamamlanan {len(cohort)}')
+            for name,fs in combos:
+                parts=[]
+                for train in (True,False):
+                    pool=[(f,o) for tr,f,o in cohort if tr==train]; matched=[o for f,o in pool if all(fn(f) for fn in fs)]
+                    wins=sum(o[0][idx] for o in matched); wrong=sum(not o[0][idx] and o[3]<=-2.5 for o in matched); missed=sum(o[0][idx] for f,o in pool)-wins
+                    parts.append(f'n={len(matched)} doğru={wins} yanlış={wrong} kaçan={missed} başarı={100*wins/len(matched):.1f}%' if matched else f'n=0 kaçan={missed}')
+                lines.append(name+' | eğitim '+parts[0]+' | doğrulama '+parts[1])
+        lines.append('Araştırma veri kapsamı: '+str({k:sum(k in json.loads(row[5]) for row in research_rows) for k in ('book_ratio','tick_buy_proxy','volume_ratio','accel','hold','rel5','spread')}))
         lines.append('2. YENİ BEYİN NASIL OLMALI? | 3sa profil / rejim')
         groups=collections.defaultdict(list); last={}; missing=0
         # chronological split, 3h embargo, nonoverlapping observations per coin/profile
