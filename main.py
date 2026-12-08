@@ -1,4 +1,4 @@
-# V17 Akilli Beyin - tek dosya, yeniden paketlenmis surum
+# V18 Akilli Beyin - tek dosya, yeniden paketlenmis surum
 
 import bisect, collections, json, math, statistics, time
 
@@ -2233,6 +2233,46 @@ def volume_confirmation(c, symbol, now, diagnostics=None):
         return statistics.mean(recent)/avg,sum(v>=avg for v in recent)
     except (ValueError,KeyError,TypeError,OverflowError):return fail('mum ayrıştırma hatası')
 
+def trade_volume(c,symbol,now):
+    # Only count intervals fully covered by the returned trade history.
+    try:
+        status,body,_=c.fetch('https://api.btcturk.com/api/v2/trades?pairSymbol='+symbol+'&last=50')
+        if status!=200:return {}
+        trades=json.loads(body)['data']; unique={}
+        for x in trades:
+            t=float(x['date']); t=t/1000 if t>1e11 else t
+            a=float(x['amount']); p=float(x['price']); ident=x.get('id',x.get('tradeId'))
+            if ident is None or not all(math.isfinite(v) for v in (t,a,p)) or a<=0 or p<=0 or t>now+5:continue
+            unique[str(ident)]=(t,a*p)
+        if not unique:return {}
+        with c.connect() as db:
+            db.executemany('insert or ignore into v18_trades values(?,?,?,?)',[(symbol,i,t,v) for i,(t,v) in unique.items()])
+            db.execute('delete from v18_trades where t<?',(now-7200,))
+            # Each snapshot covers only its oldest-to-newest interval; merge overlaps.
+            lo=min(t for t,v in unique.values()); hi=max(t for t,v in unique.values())
+            db.execute('insert or ignore into v18_coverage values(?,?,?)',(symbol,lo,hi))
+            db.execute('delete from v18_coverage where hi<?',(now-7200,))
+            intervals=db.execute('select lo,hi from v18_coverage where symbol=? order by lo',(symbol,)).fetchall()
+            rows=db.execute('select t,value from v18_trades where symbol=? and t<=?',(symbol,now)).fetchall()
+        merged=[]
+        for a,b in intervals:
+            if merged and a<=merged[-1][1]:merged[-1][1]=max(b,merged[-1][1])
+            else:merged.append([a,b])
+        end=int(now)//60*60
+        out={}
+        for m in (1,3,5,15):
+            if any(a<=end-m*60 and b>=end for a,b in merged):out['trade_volume_'+str(m)]=sum(v for t,v in rows if end-m*60<=t<end)
+        if any(a<=end-1200 and b>=end for a,b in merged):
+            bars=[sum(v for t,v in rows if end-i*60<=t<end-(i-1)*60) for i in range(20,0,-1)]
+            avg=statistics.mean(bars[:15])
+            if avg>0:out['trade_ratio']=statistics.mean(bars[15:])/avg;out['trade_cont']=sum(v>=avg for v in bars[15:])
+        return out
+    except Exception:return {}
+
+def tr_clock(t):return time.strftime('%d.%m %H:%M',time.gmtime(t+10800))
+def elapsed(t,ht):
+    m=max(0,int((ht-t)//60));return f'{m//60}sa {m%60}dk' if m>=60 else f'{m}dk'
+
 def install_brain(c):
     import threading
     with c.connect() as db:
@@ -2242,6 +2282,28 @@ def install_brain(c):
         db.execute("create index if not exists brain_features_sym on brain_features(symbol,t)")
     with c.connect() as db:
         db.executescript("create table if not exists upstream_stats(t real,host text,kind text); create table if not exists brain_v10_trace(t real,symbol text,reason text,price real,primary key(t,symbol));")
+    import os, requests
+    with c.connect() as db:
+        db.executescript("create table if not exists v18_trades(symbol text,id text,t real,value real,primary key(symbol,id)); create table if not exists v18_coverage(symbol text,lo real,hi real,primary key(symbol,lo,hi)); create table if not exists v18_messages(symbol text,t real,chat text,message integer,primary key(symbol,t,chat)); create table if not exists v18_delivery(symbol text,t real,level integer,chat text,primary key(symbol,t,level,chat));")
+    def telegram(method,payload):
+        token=os.getenv('BOT_TOKEN','')
+        if not token:raise RuntimeError('Telegram token missing')
+        response=requests.post(f'https://api.telegram.org/bot{token}/{method}',json=payload,timeout=15)
+        data=response.json()
+        if not data.get('ok'):
+            if method=='editMessageText' and 'message is not modified' in data.get('description',''):return True
+            raise RuntimeError('Telegram API '+str(data.get('error_code')))
+        return data['result']
+    def chats():return list(dict.fromkeys(x.strip() for x in os.getenv('CHAT_IDS','').split(',') if x.strip()))
+    def send_entry(sym,t,text):
+        ok=False
+        for chat in chats():
+            try:
+                msg=telegram('sendMessage',{'chat_id':chat,'text':text})
+                with c.connect() as db:db.execute('insert or replace into v18_messages values(?,?,?,?)',(sym,t,chat,msg['message_id']))
+                ok=True
+            except Exception as exc:print('AL delivery',type(exc).__name__,flush=True)
+        return ok
     volume_diag=collections.Counter()
     original=c.sample
     def sample():
@@ -2305,16 +2367,35 @@ def install_brain(c):
                     hit=db.execute('select t,price from ticks where symbol=? and t>=? and t<=? and price>=? order by t limit 1',(sym,t,min(now,t+48*3600),p*(1+level/100))).fetchone()
                     if hit:db.execute('insert or ignore into brain_target_hit values(?,?,?,?,?,0)',(sym,t,level,*hit))
             pending=db.execute('select h.symbol,h.entry_t,h.target,h.hit_t,h.price,a.price from brain_target_hit h join brain_alert a on a.symbol=h.symbol and a.t=h.entry_t where h.sent=0 and a.t>=? order by h.hit_t,h.target',(now-48*3600,)).fetchall()
-        for sym,t,level,ht,price,entry in pending:
-            try:
-                message = (
-                    f"🎯 +%{level} HEDEF GÖRÜLDÜ — {sym[:-3]}"
-                    + chr(10) + f"Görülen fiyat: {price:.8g} TL"
-                    + chr(10) + f"Giriş: {entry:.8g} | %{100*(price/entry-1):+.2f}"
-                )
-                if c.send(message):
-                    with c.connect() as db:db.execute('update brain_target_hit set sent=1 where symbol=? and entry_t=? and target=?',(sym,t,level))
-            except Exception as exc:print('Hedef Telegram error',type(exc).__name__,flush=True)
+        for (sym,t),items in __import__('itertools').groupby(sorted(pending,key=lambda x:(x[0],x[1],x[2])),key=lambda x:(x[0],x[1])):
+            items=list(items); entry=items[0][5]
+            with c.connect() as db:
+                allhits=db.execute('select target,hit_t,price from brain_target_hit where symbol=? and entry_t=? order by target',(sym,t)).fetchall()
+                target,reg,profile=db.execute('select target,reg,profile from brain_alert where symbol=? and t=?',(sym,t)).fetchone()
+            title='💎 KISA VADELİ FIRSAT' if target==5 else '🚀 BÜYÜK YÜKSELİŞ FIRSATI'
+            best=max(price for _,_,price in allhits)
+            text=f'{title} — {sym[:-3]}\n💰 Giriş: {entry:.8g} TL\n🕒 AL: {tr_clock(t)} TR\n{reg} | {profile}\nEn yüksek hedef kaydı: %{100*(best/entry-1):+.2f}\n'+ '\n'.join(f'✅ +%{lv} | {tr_clock(ht)} | {elapsed(t,ht)}' for lv,ht,price in allhits)
+            for chat in chats():
+                try:
+                    with c.connect() as db:
+                        root=db.execute('select message from v18_messages where symbol=? and t=? and chat=?',(sym,t,chat)).fetchone()
+                        done={x[0] for x in db.execute('select level from v18_delivery where symbol=? and t=? and chat=?',(sym,t,chat))}
+                    todo=[x for x in items if x[2] not in done]
+                    if not todo:continue
+                    if root:
+                        try:telegram('editMessageText',{'chat_id':chat,'message_id':root[0],'text':text})
+                        except Exception:root=None
+                    if not root:
+                        msg=telegram('sendMessage',{'chat_id':chat,'text':text})
+                        root=(msg['message_id'],)
+                        with c.connect() as db:db.execute('insert or replace into v18_messages values(?,?,?,?)',(sym,t,chat,root[0]))
+                    lv=max(x[2] for x in todo); hit=next(x for x in todo if x[2]==lv)
+                    telegram('sendMessage',{'chat_id':chat,'text':f'🎯 +%{lv} HEDEF GÖRÜLDÜ — {sym[:-3]}\nAL: {tr_clock(t)} | Süre: {elapsed(t,hit[3])}\nGiriş: {entry:.8g} TL | Hedef fiyatı: {hit[4]:.8g} TL','reply_parameters':{'message_id':root[0],'allow_sending_without_reply':True}})
+                    with c.connect() as db:db.executemany('insert or ignore into v18_delivery values(?,?,?,?)',[(sym,t,x[2],chat) for x in todo])
+                except Exception as exc:print('Hedef Telegram error',type(exc).__name__,flush=True)
+            with c.connect() as db:
+                for x in items:
+                    if chats() and all(db.execute('select 1 from v18_delivery where symbol=? and t=? and level=? and chat=?',(sym,t,x[2],chat)).fetchone() for chat in chats()):db.execute('update brain_target_hit set sent=1 where symbol=? and entry_t=? and target=?',(sym,t,x[2]))
     with c.connect() as db:
         db.execute("create table if not exists brain_v13_audit(t real,symbol text,price real,reg text,profile text,features text,reason text,volume real,continuity integer,primary key(t,symbol))")
     def audit(t,s,p,r,profile,live,reason,vol=None):
@@ -2348,6 +2429,7 @@ def install_brain(c):
                         elif prev is not None and price<prev:down+=price*amount
                         prev=price
                     if up+down>0:f['tick_buy_proxy']=up/(up+down)
+                f.update(trade_volume(c,s,now))
                 vol=volume_confirmation(c,s,now,volume_diag)
                 if vol:f['volume_ratio'],f['volume_cont']=vol
             except Exception as exc:print('Research data',type(exc).__name__,flush=True)
@@ -2407,6 +2489,8 @@ def install_brain(c):
                     audit(t,s,p,r,profile,live,'Hacim kontrol sırası');break
                 checks+=1; volume_attempts[s]=now
                 vol=volume_confirmation(c,s,now,volume_diag)
+                live.update(trade_volume(c,s,now))
+                if vol is None and 'trade_ratio' in live:vol=(live['trade_ratio'],live['trade_cont'])
                 alt_ok=alternative_decision(live,r,profiles) is not None
                 if vol is None or vol[0]<2.0 or vol[1]<3:
                     if vol is None and price_strength(live,r,profiles) and profile.startswith('Bağımsız ') and live.get('up_steps',0)>=2 and live.get('distinct_prices',0)>=3 and r!='Bozuluyor':
@@ -2435,9 +2519,9 @@ def install_brain(c):
                     detail+=f'\nKod Kalitesi: {f.get("kod_oneri_kalite")} | Genel Güç: {f.get("kod_oneri_genel_norm")} | Devam Gücü: {f.get("devam_gucu")} | Neden: {f.get("neden_ana_sayi")}'
                 else:detail+='\nBağımsız seçici yol; başlangıç eşikleri deneysel'
                 try:
-                    if c.send(f'{title}\n{s[:-3]} | 🟢 AL\n💰 Fiyat: {p:.8g} TL\nPiyasa: {r} | {profile}\n🎯 Hedef: +%{target}\n{detail}\nGerçek emir yok.'):
+                    if send_entry(s,t,f'{title}\n{s[:-3]} | 🟢 AL\n💰 Fiyat: {p:.8g} TL\n🕒 AL: {tr_clock(t)} TR\nPiyasa: {r} | {profile}\n🎯 Hedef: +%{target}\n{detail}\nGerçek emir yok.'):
                         with c.connect() as db:db.execute('insert or ignore into brain_alert values(?,?,?,?,?,?)',(s,target,t,p,r,profile))
-                        with c.connect() as db:db.execute('insert or ignore into brain_alert_version values(?,?,?)',(s,t,'V17'))
+                        with c.connect() as db:db.execute('insert or ignore into brain_alert_version values(?,?,?)',(s,t,'V18'))
                         audit(t,s,p,r,profile,live,'AL',vol)
                 except Exception as exc:print('AL Telegram error',type(exc).__name__,flush=True)
                 break
@@ -2471,7 +2555,7 @@ def install_brain(c):
             n=len(rs)
             if not n:return 'n=0'
             return f'n={n} | temiz +3/5/10/20 '+ '/'.join(f'%{100*sum(x[0][i] for x in rs)/n:.0f}' for i in range(4))+f' | yanlış %{100*sum(x[1] for x in rs)/n:.0f} | tepe/dip {statistics.mean(x[2] for x in rs):+.1f}/{statistics.mean(x[3] for x in rs):+.1f}'
-        lines=[f'🧠 V17 GELİŞEN AKILLI BEYİN / SEÇİCİ FIRSAT | {hours} saat','1. S49 / V11 REFERANS | temiz hedef: -2.5 öncesi; örneklenmiş fiyat']
+        lines=[f'🧠 V18 GELİŞEN AKILLI BEYİN / SEÇİCİ FIRSAT | {hours} saat','1. S49 / V11 REFERANS | temiz hedef: -2.5 öncesi; örneklenmiş fiyat']
         for name,ss in [('S49',[x[1:] for x in sig if x[0]=="S49-54"]),('V11',[x[1:] for x in sig if x[0]=="V11-36"]),('S49 V12',[x[1:4] for x in paths if x[4]=='V12']),('Yeni beyin AL (geçmiş dahil)',brain_signals),('V16 AL',v16_signals),('V17 AL',v17_signals)]:
             lines.append(f'{name} | yeni {sum(t>=start for t,s,p in ss)}')
             for h in (1,3,6,12,24,48):
@@ -2490,9 +2574,9 @@ def install_brain(c):
                     if o is None:continue
                     saved[key]=(o[4],o[5],int(o[1]))
                     db.execute('insert or ignore into brain_v17_outcome values(?,?,?,?,?,?)',(sym,t,h,json.dumps(o[4]),json.dumps(o[5]),int(o[1])))
-        lines.append('V17 | HAM / TEMİZ HEDEF | +3/5/7/10/15/20/30/50 | birikimli, örneklenmiş fiyat')
+        lines.append('V18 | HAM / TEMİZ HEDEF | +3/5/7/10/15/20/30/50 | birikimli, örneklenmiş fiyat')
         lines.append('Ham: hedef görüldü; temiz: -%2.5 öncesi. Eksik geçmiş başarı paydasına girmez.')
-        for label,subset in [('Tüm geçmiş',all_alerts),('V17', [a for a in all_alerts if a[4]=='V17']),('Kısa vadeli', [a for a in all_alerts if a[3]==5]),('Uzun vadeli',[a for a in all_alerts if a[3]>5])]:
+        for label,subset in [('Tüm geçmiş',all_alerts),('V17', [a for a in all_alerts if a[4]=='V17']),('V18', [a for a in all_alerts if a[4]=='V18']),('Kısa vadeli', [a for a in all_alerts if a[3]==5]),('Uzun vadeli',[a for a in all_alerts if a[3]>5])]:
             lines.append(label+' | toplam AL '+str(len(subset)))
             for h in (1,3,6,12,24,48):
                 eligible=[a for a in subset if a[0]+h*3600<=now]
@@ -2593,7 +2677,7 @@ def install_brain(c):
                     parts.append(f'n={len(matched)} doğru={wins} yanlış={wrong} kaçan={missed} başarı={100*wins/len(matched):.1f}%' if matched else f'n=0 kaçan={missed}')
                 lines.append(name+' | eğitim '+parts[0]+' | doğrulama '+parts[1])
         lines.append('V16 hacim teşhisi (bu süreç): '+str(dict(volume_diag)))
-        lines.append('Araştırma veri kapsamı: '+str({k:sum(k in json.loads(row[5]) for row in research_rows) for k in ('book_ratio','tick_buy_proxy','volume_ratio','accel','hold','rel5','spread')}))
+        lines.append('Araştırma veri kapsamı: '+str({k:sum(k in json.loads(row[5]) for row in research_rows) for k in ('book_ratio','tick_buy_proxy','volume_ratio','accel','hold','rel5','spread','trade_volume_1','trade_volume_3','trade_volume_5','trade_volume_15','trade_ratio')}))
         lines.append('2. YENİ BEYİN NASIL OLMALI? | 3sa profil / rejim')
         groups=collections.defaultdict(list); last={}; missing=0
         # chronological split, 3h embargo, nonoverlapping observations per coin/profile
@@ -2633,6 +2717,29 @@ def install_brain(c):
         lines.append(f'Öğrenilmiş ek AL kuralları: {len(approved) if ready else 0} | '+('doğrulama kapısı açık' if ready else 'yeterli örnek / kapsama bekleniyor'))
         return '\n'.join(lines)
     c.report=report
+    original_report_send=c.send_report
+    def send_report(text,hours,now):
+        if hours!=3:return original_report_send(text,hours,now)
+        with c.connect() as db:
+            entries=db.execute('select symbol,t,price,target from brain_alert where t>=? order by t desc',(now-48*3600,)).fetchall()
+            hits={(sym,t):(lv,ht,p) for sym,t,lv,ht,p in db.execute('select symbol,entry_t,target,hit_t,price from brain_target_hit order by target')}
+        lines=['V18 | 3 saat | son 48sa takip']
+        for short in (True,False):
+            lines.append('KISA VADE' if short else 'UZUN VADE')
+            group=[x for x in entries if (x[3]==5)==short]
+            for sym,t,p,target in group[:8]:
+                hit=hits.get((sym,t)); status=f'+%{hit[0]} | {elapsed(t,hit[1])}' if hit else 'hedef kaydı yok'
+                lines.append(f'{sym[:-3]} | {tr_clock(t)} | {p:.8g} | {status}')
+            if len(group)>8:lines.append(f'+{len(group)-8} kayıt TXT içinde')
+        full=text+'\n\n48sa takip listesi\n'+'\n'.join(f'{sym} | {tr_clock(t)} | {p:.8g} | hedef {hits.get((sym,t))}' for sym,t,p,target in entries)
+        token=os.getenv('BOT_TOKEN','')
+        if not token or not chats():return False
+        for chat in chats():
+            response=requests.post(f'https://api.telegram.org/bot{token}/sendDocument',data={'chat_id':chat,'caption':'\n'.join(lines)[:1000]},files={'document':(f'V18_Rapor_{hours}saat_{int(now)}.txt',full.encode(),'text/plain')},timeout=45)
+            response.raise_for_status()
+            if not response.json().get('ok'):return False
+        return True
+    c.send_report=send_report
 
 if __name__=='__main__':
     import base64,io,zipfile,tempfile,pathlib,sys,importlib.util
