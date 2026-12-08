@@ -1,4 +1,4 @@
-# V19 Akilli Beyin - tek dosya, yeniden paketlenmis surum
+# V19.1 Akilli Beyin - tek dosya, yeniden paketlenmis surum
 
 import bisect, collections, json, math, statistics, time
 
@@ -2436,9 +2436,12 @@ def install_brain(c):
                         msg=telegram('sendMessage',{'chat_id':chat,'text':text})
                         root=(msg['message_id'],)
                         with c.connect() as db:db.execute('insert or replace into v18_messages values(?,?,?,?)',(sym,t,chat,root[0]))
-                    lv=max(x[2] for x in todo); hit=next(x for x in todo if x[2]==lv)
-                    telegram('sendMessage',{'chat_id':chat,'text':f'🎯 +%{lv} HEDEF GÖRÜLDÜ — {sym[:-3]}\nAL: {tr_clock(t)} | Süre: {elapsed(t,hit[3])}\nGiriş: {entry:.8g} TL | Hedef fiyatı: {hit[4]:.8g} TL','reply_parameters':{'message_id':root[0],'allow_sending_without_reply':True}})
-                    with c.connect() as db:db.executemany('insert or ignore into v18_delivery values(?,?,?,?)',[(sym,t,x[2],chat) for x in todo])
+                    notify_levels={5} if target==5 else {10,20,30,50}
+                    for hit in todo:
+                        lv=hit[2]
+                        if lv in notify_levels:
+                            telegram('sendMessage',{'chat_id':chat,'text':f'🎯 +%{lv} HEDEF GÖRÜLDÜ — {sym[:-3]}\nAL: {tr_clock(t)} | Süre: {elapsed(t,hit[3])}\nGiriş: {entry:.8g} TL | Hedef fiyatı: {hit[4]:.8g} TL','reply_parameters':{'message_id':root[0],'allow_sending_without_reply':True}})
+                        with c.connect() as db:db.execute('insert or ignore into v18_delivery values(?,?,?,?)',(sym,t,lv,chat))
                 except Exception as exc:print('Hedef Telegram error',type(exc).__name__,flush=True)
             with c.connect() as db:
                 for x in items:
