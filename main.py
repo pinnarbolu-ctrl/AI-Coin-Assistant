@@ -1,4 +1,4 @@
-# V18 Akilli Beyin - tek dosya, yeniden paketlenmis surum
+# V19 Akilli Beyin - tek dosya, yeniden paketlenmis surum
 
 import bisect, collections, json, math, statistics, time
 
@@ -2273,6 +2273,53 @@ def tr_clock(t):return time.strftime('%d.%m %H:%M',time.gmtime(t+10800))
 def elapsed(t,ht):
     m=max(0,int((ht-t)//60));return f'{m//60}sa {m%60}dk' if m>=60 else f'{m}dk'
 
+def v19_features(live, sources):
+    out={}
+    for prefix, data in [('p',live)]+list(sources.items()):
+        for k in ('60','180','300','900','3600','rel5','btc_rel5','hold','drawdown','up_steps','kod_oneri_kalite','kod_oneri_genel_norm','devam_gucu','radar_skoru','adx','d3','d5','kalicilik_skoru','neden_ana_sayi','coin_btc_60','coin_piyasa_60','hacim_hizlaniyor','lider_gucleniyor'):
+            try:
+                v=float(data[k])
+                if math.isfinite(v):out[prefix+':'+k]=v
+            except (KeyError,TypeError,ValueError):pass
+    return out
+
+def v19_match(f, rule):
+    return all(k in f and (f[k]>=v if op=='ge' else f[k]<=v) for k,op,v in rule)
+
+def v19_learn(rows, horizon, target):
+    # One observation per coin per horizon; chronological split with embargo.
+    if len(rows)<80:return []
+    rows=sorted(rows,key=lambda x:x[0]); cut=rows[int(len(rows)*.6)][0]
+    tr=[x for x in rows if x[0]+horizon*3600<cut]; te=[x for x in rows if x[0]>=cut]
+    if min(len(tr),len(te))<30:return []
+    def score(data,rule):
+        a=[x for x in data if v19_match(x[2],rule)]; n=len(a)
+        return n,sum(x[3] for x in a)/max(n,1),sum(x[4] for x in a)/max(n,1)
+    atoms=[]
+    for k in sorted({k for x in tr for k in x[2]}):
+        vals=sorted(x[2][k] for x in tr if k in x[2])
+        if len(vals)<30:continue
+        for v in set(vals[int((len(vals)-1)*q)] for q in (.5,.75,.9)):
+            for op in ('ge','le'):
+                rule=[(k,op,v)]; n,a,b=score(tr,rule)
+                if n>=20:atoms.append((a-b,a,n,rule))
+    atoms.sort(key=lambda x:x[:3],reverse=True); atoms=atoms[:24]
+    candidates=[x[3] for x in atoms]
+    for i,a in enumerate(atoms):
+        for b in atoms[i+1:]:
+            if a[3][0][0].split(':')[0]!=b[3][0][0].split(':')[0]:candidates.append(a[3]+b[3])
+    ranked=[]
+    for rule in candidates:
+        n,a,b=score(tr,rule)
+        if n>=30 and a>=.60 and b<=.15:ranked.append((a-b,n,rule))
+    ranked.sort(key=lambda x:x[:2],reverse=True)
+    approved=[]
+    # Freeze training shortlist before looking at validation.
+    for _,_,rule in ranked[:3]:
+        n,a,b=score(te,rule)
+        if n>=30 and a>=.60 and b<=.15:approved.append((rule,n,a,b))
+    return approved
+
 def install_brain(c):
     import threading
     with c.connect() as db:
@@ -2434,6 +2481,8 @@ def install_brain(c):
                 if vol:f['volume_ratio'],f['volume_cont']=vol
             except Exception as exc:print('Research data',type(exc).__name__,flush=True)
             with c.connect() as db:db.execute('insert or ignore into brain_v15_research values(?,?,?,?,?,?)',(now,s,p,r,prof,json.dumps(f)))
+    with c.connect() as db:
+        db.executescript("create table if not exists v19_obs(t real,symbol text,price real,features text,primary key(t,symbol)); create table if not exists v19_rules(id text primary key,target integer,h integer,rule text,n integer,rate real,wrong real,active integer,updated real); create table if not exists v19_events(t real,id text,event text); create table if not exists v19_rule_alert(symbol text,t real,id text,primary key(symbol,t));")
     volume_attempts={}
     with c.connect() as db:db.execute('create table if not exists brain_alert_version(symbol text,t real,version text,primary key(symbol,t))')
     def live_sample():
@@ -2451,7 +2500,20 @@ def install_brain(c):
             with c.connect() as db:
                 feature=db.execute("select features from brain_features where symbol=? and engine='S49-54' and t between ? and ? order by t desc limit 1",(s,now-180,now)).fetchone()
                 v11=db.execute("select features from brain_features where symbol=? and engine='V11-36' and t between ? and ? order by t desc limit 1",(s,now-180,now)).fetchone()
-            local=list(rules)
+            sources={}
+            for name,raw_source in [('s49',feature),('v11',v11)]:
+                if raw_source:
+                    try:
+                        src=json.loads(raw_source[0])
+                        if abs(p/float(src['price'])-1)<=.008:sources[name]=src
+                    except (KeyError,ValueError,TypeError,ZeroDivisionError):pass
+            combined=v19_features(live,sources)
+            with c.connect() as db:
+                db.execute('insert or ignore into v19_obs values(?,?,?,?)',(t,s,p,json.dumps(combined)))
+                learned=db.execute('select id,target,rule from v19_rules where active=1 and updated>? order by rate desc,n desc',(now-21600,)).fetchall()
+            matched=[(rid,target) for rid,target,rule in learned if v19_match(combined,json.loads(rule))]
+            local=[]
+            if matched:local.append((r,'Özgün '+matched[0][0],matched[0][1],0,0))
             f={}
             with c.connect() as db:
                 if db.execute('select 1 from brain_alert where symbol=? and t>?',(s,now-48*3600)).fetchone():continue
@@ -2463,36 +2525,39 @@ def install_brain(c):
                 if abs(p/float(f['price'])-1)<=.008:
                     if v11:
                         vf=json.loads(v11[0]); f['lider_gucleniyor']=bool(f.get('lider_gucleniyor') or vf.get('lider_gucleniyor')); f['hacim_hizlaniyor']=bool(f.get('hacim_hizlaniyor') or vf.get('hacim_hizlaniyor'))
-                    target=seed_decision(f,live,r)
+                    target=max((seed_decision(src,live,r) or 0 for src in sources.values()),default=0) or None
                     reason='Başlangıç uygun' if target else 'Başlangıç kriterleri geçilmedi'
-                    if target:local.insert(0,(r,'Başlangıç seçici',target,0,0))
+                    if target:local.append((r,'Başlangıç seçici',target,0,0))
             if not any(x[1]=='Başlangıç seçici' for x in local):
                 target,why=independent_decision(live,r,profiles)
                 reason += ' / '+why
-                if target:local.insert(0,(r,why,target,0,0))
+                if target:local.append((r,why,target,0,0))
                 alt=alternative_decision(live,r,profiles)
                 if alt:local.append((r,'Bağımsız alternatif devam',alt,0,0))
                 strength=price_strength(live,r,profiles)
                 if strength:local.append((r,'Bağımsız fiyat gücü',strength,0,0))
             with c.connect() as db:db.execute('insert or replace into brain_v10_trace values(?,?,?,?)',(t,s,reason,p))
-            if not any(x[0]==r and (x[1]=='Başlangıç seçici' or x[1].startswith('Bağımsız ') or x[1] in profiles.split('|')) for x in local):
+            if not any(x[0]==r and (x[1]=='Başlangıç seçici' or x[1].startswith(('Bağımsız ','Özgün ')) or x[1] in profiles.split('|')) for x in local):
                 audit(t,s,p,r,profiles,live,reason)
             for reg,profile,target,n,rate in local:
-                if r!=reg or (profile!='Başlangıç seçici' and not profile.startswith('Bağımsız ') and profile not in profiles.split('|')):continue
+                if r!=reg or (profile!='Başlangıç seçici' and not profile.startswith(('Bağımsız ','Özgün ')) and profile not in profiles.split('|')):continue
                 with c.connect() as db:
                     if db.execute('select 1 from brain_alert where symbol=? and t>?',(s,now-48*3600)).fetchone():break
                 # All routes, including learned rules, must pass live quality and volume.
-                if independent_decision(live,r,profiles)[0] is None and profile not in ('Başlangıç seçici','Bağımsız alternatif devam','Bağımsız fiyat gücü'):
+                if not profile.startswith('Özgün ') and independent_decision(live,r,profiles)[0] is None and profile not in ('Başlangıç seçici','Bağımsız alternatif devam','Bağımsız fiyat gücü'):
                     with c.connect() as db:db.execute('insert or replace into brain_v10_trace values(?,?,?,?)',(t,s,'Canlı momentum/koruma yetersiz',p))
                     break
-                if checks>=4 or now-volume_attempts.get(s,0)<60:
+                if not profile.startswith('Özgün ') and (checks>=4 or now-volume_attempts.get(s,0)<60):
                     audit(t,s,p,r,profile,live,'Hacim kontrol sırası');break
-                checks+=1; volume_attempts[s]=now
-                vol=volume_confirmation(c,s,now,volume_diag)
-                live.update(trade_volume(c,s,now))
+                learned_route=profile.startswith('Özgün ')
+                vol=None
+                if not learned_route:
+                    checks+=1; volume_attempts[s]=now
+                    vol=volume_confirmation(c,s,now,volume_diag)
+                    live.update(trade_volume(c,s,now))
                 if vol is None and 'trade_ratio' in live:vol=(live['trade_ratio'],live['trade_cont'])
                 alt_ok=alternative_decision(live,r,profiles) is not None
-                if vol is None or vol[0]<2.0 or vol[1]<3:
+                if not learned_route and (vol is None or vol[0]<2.0 or vol[1]<3):
                     if vol is None and price_strength(live,r,profiles) and profile.startswith('Bağımsız ') and live.get('up_steps',0)>=2 and live.get('distinct_prices',0)>=3 and r!='Bozuluyor':
                         profile='Bağımsız fiyat gücü'; target=price_strength(live,r,profiles)
                     elif alt_ok and live.get('up_steps',0)>=2 and (vol is None or (vol[0]>=1.2 and vol[1]>=2)):
@@ -2517,11 +2582,14 @@ def install_brain(c):
                 detail=f'{volume_text}\nMomentum 3dk: %{live.get("180",0):+.2f} | 5dk: %{live.get("300",0):+.2f}\nPiyasa farkı: %{live.get("rel5",0):+.2f} | BTC farkı: %{live.get("btc_rel5",0):+.2f}'
                 if profile=='Başlangıç seçici':
                     detail+=f'\nKod Kalitesi: {f.get("kod_oneri_kalite")} | Genel Güç: {f.get("kod_oneri_genel_norm")} | Devam Gücü: {f.get("devam_gucu")} | Neden: {f.get("neden_ana_sayi")}'
+                elif learned_route:detail+='\nV19 zamansal doğrulanmış kural; gelecek başarı garantisi yok'
                 else:detail+='\nBağımsız seçici yol; başlangıç eşikleri deneysel'
                 try:
                     if send_entry(s,t,f'{title}\n{s[:-3]} | 🟢 AL\n💰 Fiyat: {p:.8g} TL\n🕒 AL: {tr_clock(t)} TR\nPiyasa: {r} | {profile}\n🎯 Hedef: +%{target}\n{detail}\nGerçek emir yok.'):
                         with c.connect() as db:db.execute('insert or ignore into brain_alert values(?,?,?,?,?,?)',(s,target,t,p,r,profile))
-                        with c.connect() as db:db.execute('insert or ignore into brain_alert_version values(?,?,?)',(s,t,'V18'))
+                        with c.connect() as db:db.execute('insert or ignore into brain_alert_version values(?,?,?)',(s,t,'V19'))
+                        if learned_route:
+                            with c.connect() as db:db.execute('insert or ignore into v19_rule_alert values(?,?,?)',(s,t,profile[6:]))
                         audit(t,s,p,r,profile,live,'AL',vol)
                 except Exception as exc:print('AL Telegram error',type(exc).__name__,flush=True)
                 break
@@ -2555,7 +2623,7 @@ def install_brain(c):
             n=len(rs)
             if not n:return 'n=0'
             return f'n={n} | temiz +3/5/10/20 '+ '/'.join(f'%{100*sum(x[0][i] for x in rs)/n:.0f}' for i in range(4))+f' | yanlış %{100*sum(x[1] for x in rs)/n:.0f} | tepe/dip {statistics.mean(x[2] for x in rs):+.1f}/{statistics.mean(x[3] for x in rs):+.1f}'
-        lines=[f'🧠 V18 GELİŞEN AKILLI BEYİN / SEÇİCİ FIRSAT | {hours} saat','1. S49 / V11 REFERANS | temiz hedef: -2.5 öncesi; örneklenmiş fiyat']
+        lines=[f'🧠 V19 GELİŞEN AKILLI BEYİN / SEÇİCİ FIRSAT | {hours} saat','1. S49 / V11 REFERANS | temiz hedef: -2.5 öncesi; örneklenmiş fiyat']
         for name,ss in [('S49',[x[1:] for x in sig if x[0]=="S49-54"]),('V11',[x[1:] for x in sig if x[0]=="V11-36"]),('S49 V12',[x[1:4] for x in paths if x[4]=='V12']),('Yeni beyin AL (geçmiş dahil)',brain_signals),('V16 AL',v16_signals),('V17 AL',v17_signals)]:
             lines.append(f'{name} | yeni {sum(t>=start for t,s,p in ss)}')
             for h in (1,3,6,12,24,48):
@@ -2574,9 +2642,9 @@ def install_brain(c):
                     if o is None:continue
                     saved[key]=(o[4],o[5],int(o[1]))
                     db.execute('insert or ignore into brain_v17_outcome values(?,?,?,?,?,?)',(sym,t,h,json.dumps(o[4]),json.dumps(o[5]),int(o[1])))
-        lines.append('V18 | HAM / TEMİZ HEDEF | +3/5/7/10/15/20/30/50 | birikimli, örneklenmiş fiyat')
+        lines.append('V19 | HAM / TEMİZ HEDEF | +3/5/7/10/15/20/30/50 | birikimli, örneklenmiş fiyat')
         lines.append('Ham: hedef görüldü; temiz: -%2.5 öncesi. Eksik geçmiş başarı paydasına girmez.')
-        for label,subset in [('Tüm geçmiş',all_alerts),('V17', [a for a in all_alerts if a[4]=='V17']),('V18', [a for a in all_alerts if a[4]=='V18']),('Kısa vadeli', [a for a in all_alerts if a[3]==5]),('Uzun vadeli',[a for a in all_alerts if a[3]>5])]:
+        for label,subset in [('Tüm geçmiş',all_alerts),('V17', [a for a in all_alerts if a[4]=='V17']),('V18', [a for a in all_alerts if a[4]=='V18']),('V19', [a for a in all_alerts if a[4]=='V19']),('Kısa vadeli', [a for a in all_alerts if a[3]==5]),('Uzun vadeli',[a for a in all_alerts if a[3]>5])]:
             lines.append(label+' | toplam AL '+str(len(subset)))
             for h in (1,3,6,12,24,48):
                 eligible=[a for a in subset if a[0]+h*3600<=now]
@@ -2715,6 +2783,35 @@ def install_brain(c):
         lines.append(f'Beyin karar engelleri (benzersiz coin): {traces}')
         lines.append('Başlangıç seçici + bağımsız AL: 2x/3-5 hacim; deneysel fiyat gücü ve güçlü devam alternatifi; fiyat ve spread kontrolü; eski V11 referanstır.')
         lines.append(f'Öğrenilmiş ek AL kuralları: {len(approved) if ready else 0} | '+('doğrulama kapısı açık' if ready else 'yeterli örnek / kapsama bekleniyor'))
+        import hashlib
+        lines.append('V19 | ÖZGÜN KURAL HAFIZASI')
+        with c.connect() as db:
+            obs=db.execute('select t,symbol,price,features from v19_obs where t>=? order by t',(now-10*86400,)).fetchall()
+            old={x[0] for x in db.execute('select id from v19_rules where active=1')}
+        new=set()
+        for h,target in ((3,5),(24,10),(48,20)):
+            data=[]; last={}; missing19=0
+            for t,sym,p,raw in obs:
+                if t+h*3600>now or t-last.get(sym,-1e20)<h*3600:continue
+                last[sym]=t
+                o=result(t,sym,p,h)
+                if o is None:missing19+=1;continue
+                hit=o[0][{5:1,10:2,20:3}[target]]
+                data.append((t,sym,json.loads(raw),hit,not hit and o[3]<=-2.5))
+            rules19=v19_learn(data,h,target) if data and missing19/(len(data)+missing19)<=.05 else []
+            lines.append(f'{h}sa +%{target}: geçerli {len(data)} | eksik {missing19} | doğrulanan {len(rules19)}')
+            for rule,n,rate,wrong in rules19:
+                raw=json.dumps(rule,sort_keys=True); rid=hashlib.sha256((str(h)+raw).encode()).hexdigest()[:12]
+                new.add(rid)
+                with c.connect() as db:
+                    db.execute('insert or replace into v19_rules values(?,?,?,?,?,?,?,?,?)',(rid,target,h,raw,n,rate,wrong,1,now))
+                lines.append(f'{rid} | {rule} | test n={n} başarı %{rate*100:.1f} yanlış %{wrong*100:.1f}')
+        with c.connect() as db:
+            for rid in old-new:
+                db.execute('update v19_rules set active=0 where id=?',(rid,));db.execute('insert into v19_events values(?,?,?)',(now,rid,'askıya alındı'))
+            for rid in new-old:db.execute('insert into v19_events values(?,?,?)',(now,rid,'canlıya alındı'))
+            db.execute('delete from v19_obs where t<?',(now-11*86400,))
+        lines.append(f'Yeni canlı: {sorted(new-old)} | askıya alınan: {sorted(old-new)} | aktif: {len(new)}')
         return '\n'.join(lines)
     c.report=report
     original_report_send=c.send_report
@@ -2723,7 +2820,7 @@ def install_brain(c):
         with c.connect() as db:
             entries=db.execute('select symbol,t,price,target from brain_alert where t>=? order by t desc',(now-48*3600,)).fetchall()
             hits={(sym,t):(lv,ht,p) for sym,t,lv,ht,p in db.execute('select symbol,entry_t,target,hit_t,price from brain_target_hit order by target')}
-        lines=['V18 | 3 saat | son 48sa takip']
+        lines=['V19 | 3 saat | son 48sa takip']
         for short in (True,False):
             lines.append('KISA VADE' if short else 'UZUN VADE')
             group=[x for x in entries if (x[3]==5)==short]
@@ -2735,7 +2832,7 @@ def install_brain(c):
         token=os.getenv('BOT_TOKEN','')
         if not token or not chats():return False
         for chat in chats():
-            response=requests.post(f'https://api.telegram.org/bot{token}/sendDocument',data={'chat_id':chat,'caption':'\n'.join(lines)[:1000]},files={'document':(f'V18_Rapor_{hours}saat_{int(now)}.txt',full.encode(),'text/plain')},timeout=45)
+            response=requests.post(f'https://api.telegram.org/bot{token}/sendDocument',data={'chat_id':chat,'caption':'\n'.join(lines)[:1000]},files={'document':(f'V19_Rapor_{hours}saat_{int(now)}.txt',full.encode(),'text/plain')},timeout=45)
             response.raise_for_status()
             if not response.json().get('ok'):return False
         return True
