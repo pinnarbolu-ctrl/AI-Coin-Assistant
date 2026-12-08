@@ -1,4 +1,4 @@
-# V15 Akilli Beyin - tek dosya, yeniden paketlenmis surum
+# V17 Akilli Beyin - tek dosya, yeniden paketlenmis surum
 
 import bisect, collections, json, math, statistics, time
 
@@ -2437,7 +2437,7 @@ def install_brain(c):
                 try:
                     if c.send(f'{title}\n{s[:-3]} | 🟢 AL\n💰 Fiyat: {p:.8g} TL\nPiyasa: {r} | {profile}\n🎯 Hedef: +%{target}\n{detail}\nGerçek emir yok.'):
                         with c.connect() as db:db.execute('insert or ignore into brain_alert values(?,?,?,?,?,?)',(s,target,t,p,r,profile))
-                        with c.connect() as db:db.execute('insert or ignore into brain_alert_version values(?,?,?)',(s,t,'V16'))
+                        with c.connect() as db:db.execute('insert or ignore into brain_alert_version values(?,?,?)',(s,t,'V17'))
                         audit(t,s,p,r,profile,live,'AL',vol)
                 except Exception as exc:print('AL Telegram error',type(exc).__name__,flush=True)
                 break
@@ -2457,6 +2457,7 @@ def install_brain(c):
             audits=db.execute('select t,symbol,price,reg,profile,features,reason,volume,continuity from brain_v13_audit where t>=? order by t',(start-10800,)).fetchall()
             brain_signals=db.execute('select t,symbol,price from brain_alert where t>=?',(start-48*3600,)).fetchall()
             v16_signals=db.execute("select a.t,a.symbol,a.price from brain_alert a join brain_alert_version v on a.symbol=v.symbol and a.t=v.t where v.version='V16' and a.t>=?",(start-48*3600,)).fetchall()
+            v17_signals=db.execute("select a.t,a.symbol,a.price from brain_alert a join brain_alert_version v on a.symbol=v.symbol and a.t=v.t where v.version='V17' and a.t>=?",(start-48*3600,)).fetchall()
         def result(t,s,p,h):
             v=d.get(s)
             if not v or p<=0:return None
@@ -2465,17 +2466,47 @@ def install_brain(c):
             rr=[100*(x/p-1) for x in ps]
             hits=[next((x>=k for x in rr if x>=k or x<=-2.5),False) for k in (3,5,10,20)]
             wrong=next((x<=-2.5 for x in rr if x>=5 or x<=-2.5),False)
-            return hits,wrong,max([0]+rr),min([0]+rr)
+            return hits,wrong,max([0]+rr),min([0]+rr), tuple(any(x>=k for x in rr) for k in (3,5,7,10,15,20,30,50)), tuple(next((x>=k for x in rr if x>=k or x<=-2.5),False) for k in (3,5,7,10,15,20,30,50))
         def summary(rs):
             n=len(rs)
             if not n:return 'n=0'
             return f'n={n} | temiz +3/5/10/20 '+ '/'.join(f'%{100*sum(x[0][i] for x in rs)/n:.0f}' for i in range(4))+f' | yanlış %{100*sum(x[1] for x in rs)/n:.0f} | tepe/dip {statistics.mean(x[2] for x in rs):+.1f}/{statistics.mean(x[3] for x in rs):+.1f}'
-        lines=[f'🧠 V16 GELİŞEN AKILLI BEYİN / SEÇİCİ FIRSAT | {hours} saat','1. S49 / V11 REFERANS | temiz hedef: -2.5 öncesi; örneklenmiş fiyat']
-        for name,ss in [('S49',[x[1:] for x in sig if x[0]=="S49-54"]),('V11',[x[1:] for x in sig if x[0]=="V11-36"]),('S49 V12',[x[1:4] for x in paths if x[4]=='V12']),('Yeni beyin AL (geçmiş dahil)',brain_signals),('V16 AL',v16_signals)]:
+        lines=[f'🧠 V17 GELİŞEN AKILLI BEYİN / SEÇİCİ FIRSAT | {hours} saat','1. S49 / V11 REFERANS | temiz hedef: -2.5 öncesi; örneklenmiş fiyat']
+        for name,ss in [('S49',[x[1:] for x in sig if x[0]=="S49-54"]),('V11',[x[1:] for x in sig if x[0]=="V11-36"]),('S49 V12',[x[1:4] for x in paths if x[4]=='V12']),('Yeni beyin AL (geçmiş dahil)',brain_signals),('V16 AL',v16_signals),('V17 AL',v17_signals)]:
             lines.append(f'{name} | yeni {sum(t>=start for t,s,p in ss)}')
             for h in (1,3,6,12,24,48):
                 cohort=[(t,s,p) for t,s,p in ss if start-h*3600<=t<=now-h*3600]; rs=[result(t,s,p,h) for t,s,p in cohort]; valid=[x for x in rs if x is not None]
                 lines.append(f'{h}sa {summary(valid)} | eksik {len(rs)-len(valid)}')
+        # Persist completed horizon outcomes before raw ticks expire. Never infer clean outcomes from target notifications.
+        with c.connect() as db:
+            db.execute("create table if not exists brain_v17_outcome(symbol text,t real,h integer,raw text,clean text,wrong integer,primary key(symbol,t,h))")
+            all_alerts=db.execute("select a.t,a.symbol,a.price,a.target,coalesce(v.version,'Eski/etiketsiz') from brain_alert a left join brain_alert_version v on a.symbol=v.symbol and a.t=v.t order by a.t").fetchall()
+            saved={(sym,t,h):(json.loads(raw),json.loads(clean),wrong) for sym,t,h,raw,clean,wrong in db.execute('select symbol,t,h,raw,clean,wrong from brain_v17_outcome')}
+            for t,sym,p,target,version in all_alerts:
+                for h in (1,3,6,12,24,48):
+                    key=(sym,t,h)
+                    if key in saved or t+h*3600>now:continue
+                    o=result(t,sym,p,h)
+                    if o is None:continue
+                    saved[key]=(o[4],o[5],int(o[1]))
+                    db.execute('insert or ignore into brain_v17_outcome values(?,?,?,?,?,?)',(sym,t,h,json.dumps(o[4]),json.dumps(o[5]),int(o[1])))
+        lines.append('V17 | HAM / TEMİZ HEDEF | +3/5/7/10/15/20/30/50 | birikimli, örneklenmiş fiyat')
+        lines.append('Ham: hedef görüldü; temiz: -%2.5 öncesi. Eksik geçmiş başarı paydasına girmez.')
+        for label,subset in [('Tüm geçmiş',all_alerts),('V17', [a for a in all_alerts if a[4]=='V17']),('Kısa vadeli', [a for a in all_alerts if a[3]==5]),('Uzun vadeli',[a for a in all_alerts if a[3]>5])]:
+            lines.append(label+' | toplam AL '+str(len(subset)))
+            for h in (1,3,6,12,24,48):
+                eligible=[a for a in subset if a[0]+h*3600<=now]
+                rr=[saved[(a[1],a[0],h)] for a in eligible if (a[1],a[0],h) in saved]
+                n=len(rr)
+                line=f'{h}sa | n={n} | eksik {len(eligible)-n} | bekleyen {len(subset)-len(eligible)}'
+                if n:
+                    for j,kind in ((0,'ham'),(1,'temiz')):
+                        line+=' | '+kind+' '+ '/'.join(f'{sum(x[j][i] for x in rr)}/{n} (%{100*sum(x[j][i] for x in rr)/n:.1f})' for i in range(8))
+                lines.append(line)
+        # Historical target notifications can prove a raw hit even when old tick coverage is lost.
+        with c.connect() as db:
+            hits=db.execute('select target,count(*) from brain_target_hit group by target order by target').fetchall()
+        lines.append('Arşiv hedef kayıtları (ham, süreye göre ayrılmamış; temiz başarı değildir): '+str(hits))
         lines.append('Eleme nedenleri (benzersiz coin; örtüşebilir):')
         for e,r,n in veto[:8]:lines.append(f'{e} {r[:100]}: {n}')
         lines.append('2A. YÜKSELİŞ FIRSATLARI | dönem içi dipten sonraki tepe; geriye bakış, AL önerisi değil')
