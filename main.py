@@ -1,10 +1,10 @@
-# V24 Akilli Beyin - tek dosya, yeniden paketlenmis surum
+# V25 Akilli Beyin - tek dosya, yeniden paketlenmis surum
 
 import bisect, collections, json, math, statistics, time
 
 PAYLOAD = (
-    'UEsDBBQAAAAIAPGgjF1Ih8E+JQAAACMAAAAQAAAAcmVxdWlyZW1lbnRzLnR4dCtKLSxNLS4ptrM10jM21LEx5kpLTU0pSCwqTi2yszXTsTHnAgBQSwMEFAAA'
-    'AAgA8aCMXauKsTMNBQAAzggAAAkAAABSRUFETUUubWRdVstu20YU3esrLpBFE0QRLSdugroNIMdKYjhpBEcN0G7iK3EsjTkcCsOhAmqVjyi6KqClttXGK+0o'
+    'UEsDBBQAAAAIALRSjV1Ih8E+JQAAACMAAAAQAAAAcmVxdWlyZW1lbnRzLnR4dCtKLSxNLS4ptrM10jM21LEx5kpLTU0pSCwqTi2yszXTsTHnAgBQSwMEFAAA'
+    'AAgAtFKNXauKsTMNBQAAzggAAAkAAABSRUFETUUubWRdVstu20YU3esrLpBFE0QRLSdugroNIMdKYjhpBEcN0G7iK3EsjTkcCsOhAmqVjyi6KqClttXGK+0o'
     '/Ui/pOcOKT+6EShq5j7OPedcPaKT4Zth9ffFOZ2z2y23a8O7pd+uXcr07/c/6UuXZtpkvtXqHtGItziR5tv1gvJq41S16uBeaTmhOMtLNuxorqjkBI+WLWVO'
     'X2vLhobKqInjlKoVgjjJgw9K2eorlfvOdZ5Z0tVK21h16NP+Wq4topLaLXVilNMUq+1So0LttElVrI8pVTlf/y9swuV27VFKyZSrPNcL1L5bym8GP8fVja02'
     'uyVpox5EjHWHvrx4SYPeoH9BaRYXNuZjmihXrVRCKtWOkAcvUGkstZKyE2WMstp16GPmM4cKmHyWKBv1BmcEGKY+FDVXoeaFtOeB2PvhcLCPBMiMFVj1Qluj'
@@ -18,7 +18,7 @@ PAYLOAD = (
     'rxKHqPeqrn2ijgXad7thdJBFUfKtrUrI3ocHr1ABYPSqBhdAuWOExXdZAM2VELveKnKtKSeQWLDfjw2TcQFfPAAFdDMSQYTJwtCB0uGLgPeDkw3EsYR8q413'
     'qvYvGDduiYHKKrNAC3QcFWFvgYYAr8wSL0b4WTbZGKjc2ZzEzcF7fE1kYTQEkoPea+RDrEQq81LFommmNtM9eURejaowjYXo0BTQQm3+ODWSvZHU1IhAc8Ad'
     'xerKQ7fglYUXFSl1hSPH4XGBVJZmCuGdJAg/IcVc/NSwLEmjmkUmaJwUddsm8EQJVzhQYB4GXj/B0G93dBD07dmY504OYU1OIHPrdWMOaPd3VAA9wbxls6TB'
-    'b3JlPUS/h8Fjq8tam2HkmOYxjYOO6v8bG5dEe7e4fzBlHO3QQP5x3GlChpxhuxegFE6IXLxjr651cHipKVhW6z9QSwMEFAAAAAgA8aCMXd4pEwCtEwAA6S0A'
+    'b3JlPUS/h8Fjq8tam2HkmOYxjYOO6v8bG5dEe7e4fzBlHO3QQP5x3GlChpxhuxegFE6IXLxjr651cHipKVhW6z9QSwMEFAAAAAgAtFKNXeroiv+tEwAA6S0A'
     'AAcAAABtYWluLnB5xVpPc9tGlr/rU/QopQUQQSApWZ4MaChFW0rsim25JNopl1aFAommiBAEYAAkxVFUtac5zGWrdve0h/Hcct1cUnuYm50vki+w8xH29143'
     'QIiStZk5zMpliWh0v379/v7ea0bTLM1LkRZ2GU2l/V2RJnbxLo5KuWcXs0GWp0NZFHaxxIRxLoMwSi7sXL6byaLEcHSRBPHGKE+nIgvKcRwNRKQovsKjejHL'
     'Y4w7WZAXsnqLsSLDLjaP+u8KNXVclplTyHwu82pmv9r1ab//6pRf2Y+DQtLjieLjaZCEscw3To6P+x7ta/r+KIql71tOLos0nkvTov1lUm4c9vo9NSktnAtZ'
@@ -65,17 +65,17 @@ PAYLOAD = (
     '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'
-    'L2Fo1cegLKmf51ELnmKTRJTLxgEiimtQJyIOkouPP374AXanlxpum701zRrfKDmaIyKZ1Z0WvDIaLWusq69V9HdJahTcuBKoW86kMIy5GgC82X0g6sCH2By4'
-    'SNHLTMJhhpbj+xSAff+evC9WfUSNLClM5qo1JqAcRHEOInQeJyr8QpZ63uoir7ItXXxW1dnuAz2x0iD9FHGqurt8GcVmYrVa5pibkWQ51P0YGfPdjk/fqghn'
-    'sQSMuDb08jsv/+jusHkBeI+VfQm7pa96WE0z07Sp1QPuDlTbzKRT06UfOQL4VXd+1iOaYlU3gQceS0tdpVWXefSj9DNiBeWEhVoffvr4PpfJVAplNuHHH12B'
-    'kxWBcbPqUD9M92x8Tm3bbXVHzT/6Isurer8MTKuXdOnneXvEchPGVpdf4wrFinuEecdNKsiBUhwMPx0LSKYUB1g6Vs3QvXIAHgym8J97JfErHIDp/jrrZ5ps'
-    'yosAqHuvXXkkokNeDmRQGfea4evZlYJRx3iqw9G8t+fwcFaHAdVcWh/UXZCxTD785feCmnIbDTlt0nnCWT6bQiJ6qYo251RQAwex9RDYj4H3ETEhQ7HkjihW'
-    'gK9rUSRUjKdlmsdB7qpmQQYISF1vERWCYh77aVZf1+ls6WidQoG6ukeota431yTYEH21jbbpEmxBm11qGlTMDbg5SB2Ade3qKGj89f0PfxZErTfBejrXY8bg'
-    'tZ80zqOx8f1nun2cbaOlFlaHIlz9/d1sYvxC5h9+kBMhpxHwVZAFYEpdtn8C9NXmcyfSu2ehDr2fWqbMkEbZ8NYiLtIsZTFqknbFTWvxDHUuo8ouyvL1vV/3'
-    'llneJHs3rabDGlUbkVxEU2n6ZEOyzVW3fLFKt+v83Jf71KHrzkaft6G+923ft7oNnjQ/FCh+TZxQrfrbTqLRtVX3VpuGSOIgY9RBdo3Vw1keIMN/+EsuqdVu'
-    'bFdRTn1DZKfGbAcP266GeM4wTgvSSg15NirCntGt+vxqo6oxwk8qi/HH33grzKM6CYudBig68Dj51l9vaQKfA++hvuK/AYcwrWEB7Ma//Oef/+e//5UduYC8'
-    'pAIkBQUmHJS2ttwmEqP7yAYU49+Nxg4/u2tYjQvyNeNkz51Ko4kEO/vckkiCOF7qTsAmBfJN1mY6pK+tWi6HdgY0Gl7eGT3cDMVyPgWxkrACSFUW43mG71MR'
-    '6fuGq4rJjf8FUEsDBBQAAAAIAPGgjF2LKhg6VQcAAG8TAAAJAAAAd29ya2VyLnB5rVhdb9s2F773r9CuSHWs4jTJuroThmLL3rc3W5GmBQbDEBiJtllJpEJS'
+    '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'
@@ -96,10 +96,10 @@ PAYLOAD = (
     'dKhAmMdO5Ot+yYlSybJfe0IfMWqO93qKZfq1nAXB5YgTsFIAlRjZ1wu2M+XrV4bNFUz7Apat2rzFPbA5l5UsM1tqgzMGqqMZRlwOt7kGn964PPth2o8acITl'
     'YcJjJuOKZ5Zv5LaGrnku62wtv1QAyY02O6VzPAv9PvQ1oBdQXzeFpy25KWXGUcluEo6sObzSQg8EniPx1qdLeGuBF3FBwUn1AScVp2j/GX5d4NfpFJ6GMC7n'
     'hBf3ZJFi3ELUcBxWfChgzV//MX0cIdAxQo/2cXsUulsy42/wZpc7v12+8S81T0se/9NUAt++26fdT0g4xs0pybIa9c4I0AJwyKrSN/CqAq+1WRZ+uhk6QjLr'
-    'btjOWujRySxccWXcRuLK7hh3BDIls3DFmbHvyGw8fognfwFQSwMEFAAAAAgA8aCMXa/tzl+WAAAA8gAAAA0AAABtYW5pZmVzdC5qc29uZY3LCsMgEEV/RVwl'
+    'btjOWujRySxccWXcRuLK7hh3BDIls3DFmbHvyGw8fognfwFQSwMEFAAAAAgAtFKNXa/tzl+WAAAA8gAAAA0AAABtYW5pZmVzdC5qc29uZY3LCsMgEEV/RVwl'
     '0JQYR0P6G4VuSinWSJFYU9QsJPjvzavQx27umcO9Iz5CUzDABzRi3w9OqunEtyDD4Lqr1zYKgzIG+f4Z8Q5hr4Pyi10zSmf33ttWOW2UVJ1RbpYoq5r5dZbC'
-    'Gn1ZEcAnSmmCJ0IKyn+2H0JblFGeZ9X/KHC61ohWxKWYlUC+Ca/LjWyxgndMKb0AUEsDBBQAAAAIAPGgjF3TwUw1GQAAABcAAAAIAAAAUHJvY2ZpbGUrzy/K'
-    'Ti2yUiioLMnIz1PITczM0yuo5AIAUEsDBBQAAAAIAPGgjF0MZ/kz4UABAKc0BQARAAAAZW5naW5lcy9TNDktNTQucHnkvWtvXEl2IPhdv+I6GxpltpLJfChJ'
+    'Gn1ZEcAnSmmCJ0IKyn+2H0JblFGeZ9X/KHC61ohWxKWYlUC+Ca/LjWyxgndMKb0AUEsDBBQAAAAIALRSjV3TwUw1GQAAABcAAAAIAAAAUHJvY2ZpbGUrzy/K'
+    'Ti2yUiioLMnIz1PITczM0yuo5AIAUEsDBBQAAAAIALVSjV0MZ/kz4UABAKc0BQARAAAAZW5naW5lcy9TNDktNTQucHnkvWtvXEl2IPhdv+I6GxpltpLJfChJ'
     'FiVqkRJTEs1XgQ/NqGgiccm8JG/ni5sPWkmagIHFTMHArA3MeOuDp1Aae9eomcEsVoXZbRjY+kbqj9QfmP4Jex7xvnEzk5S6bc8S3SXyRsSJiBMnzitOnPhV'
     'sDLzz4NfBbtPvgreVsrBnwW79Ztvbz9u3H4MahvBYyp4tbazW9uDsrelcvCuvnP7caserNd2Pv2wtlH79MPe2s5mLXixvbcPgGqd8ObH5eDxw2owDs/Dbjvs'
     '3/7UDXr9YdgKTm9+vvkRv9/+NICvtz8FR3H7NJ4/H4VQBapCndao3Q67nbD1NIjHcRA2wzHBCAZRfxhEnz7ErXbUb0fBUe/2QyeEigXsdmMehzgO2wD18jgM'
@@ -1012,7 +1012,7 @@ PAYLOAD = (
     'tXkC4CWGwuFcr1iyvdF9vraxurYtpsgLEweaQGVd+FVntfPdRme7XI2TZHqALwV8EW0VFqBLfce4saR781mKIlnrB5Qbpvv65XZna1PEtN1ob9tdSaUIphTA'
     '7kLJzpbetN90tuknf90roDVyPDwGLo7GvrCcB3uFETyEB9iLA+yFKHowGvWTwn71PBxMo6RUhs+cmDMZX6RLYt/OuuMoORsNE9wY4+jXAHeS0IR5yUnhZDI5'
     'S5pLSyDTVoEogszZr4IMir+XzleWmIsUKrTQo+mkVZsnpKLdkeo4jJOoC4PvJpNwMoWBphdf8xEdoMiG8ivgzSWRqa8XTkK2CXYssj8cRmeToEN/YmTISZAZ'
-    'eqqABFFltMLGghOAi2EvAHYkKO0MkALUc3LHQcUXghD11XRoGlMHlvv/AVBLAwQUAAAACADxoIxdWZ1iZfkKAQD0RwQAEQAAAGVuZ2luZXMvVjExLTM2LnB5'
+    'eqqABFFltMLGghOAi2EvAHYkKO0MkALUc3LHQcUXghD11XRoGlMHlvv/AVBLAwQUAAAACAC1Uo1dWZ1iZfkKAQD0RwQAEQAAAGVuZ2luZXMvVjExLTM2LnB5'
     '7L1rbxxZliD2nb8iJgWtyFYymUkqJTVVLCMlZlHZfAlksnYoDREbZAap6HxxIyPZSnIItG3YtbMYTwM74/rQW27trD0o+IOxKhgorIH6RuqP9B/Y/gk+j/uM'
     'uJEPSrU7Yw/RXSLj3nvu69zzuuece89bm/pn7p5Xa3gvdhs7Xm1/v7HfrO00vUXv68feX3r1vc36jvfqoLbjPTRKazs1r7YFn+4/8jZrewChGRwHvVWvG0Q9'
     'b365slA6H8HX5Yo3CFphJzqLoHJlBRot7deaS5tB7G324yF+XFxZrC5Wyl6r7YVxO+x5o6AddIJuAO03ojgaLK2HF0HXG7T7cSeIb38gkCehdxx1zqIijiO6'
@@ -1772,12 +1772,12 @@ PAYLOAD = (
     '81Ti/MTBIyH3ZDaphoGo4Ux2OOEtEGcVnDhdYTsXrMZXr+AL3ZVwLlJAOaIsuykO48MWlDwE9HPAS3uCB1softHJEdUW6MQMazvqZ9S91qjBGJOnH/3DKBoM'
     'ByKwyXB4Mlgql8OTeA72NUBqzQFDib/Lpwtl7gUQpThZvdFwxeaS35/rh/EgasDhbwyG4XA0sGSEa8BmaohBQSfmPgeKe0rY6DfDIWZlePosWw2vcBkBUdqa'
     'CqJRg5itBzswbsWdRk/IwwtWg3ugtsG7CRUxa59t1JNfNroibGEstE48RVbQfKrQlUL/kkMyFesZPrYOFK+td44p/Py66RjQQTgILNI6llyU8FCIxSoTumDq'
-    '8hiWF2icJVjiSCCZHLgC3oPeMKBMvgRC1FfDSY7vImzK/wFQSwECFAMUAAAACADxoIxdSIfBPiUAAAAjAAAAEAAAAAAAAAAAAAAAgAEAAAAAcmVxdWlyZW1l'
-    'bnRzLnR4dFBLAQIUAxQAAAAIAPGgjF2rirEzDQUAAM4IAAAJAAAAAAAAAAAAAACAAVMAAABSRUFETUUubWRQSwECFAMUAAAACADxoIxd3ikTAK0TAADpLQAA'
-    'BwAAAAAAAAAAAAAAgAGHBQAAbWFpbi5weVBLAQIUAxQAAAAIAPGgjF2LKhg6VQcAAG8TAAAJAAAAAAAAAAAAAACAAVkZAAB3b3JrZXIucHlQSwECFAMUAAAA'
-    'CADxoIxdr+3OX5YAAADyAAAADQAAAAAAAAAAAAAAgAHVIAAAbWFuaWZlc3QuanNvblBLAQIUAxQAAAAIAPGgjF3TwUw1GQAAABcAAAAIAAAAAAAAAAAAAACA'
-    'AZYhAABQcm9jZmlsZVBLAQIUAxQAAAAIAPGgjF0MZ/kz4UABAKc0BQARAAAAAAAAAAAAAACAAdUhAABlbmdpbmVzL1M0OS01NC5weVBLAQIUAxQAAAAIAPGg'
-    'jF1ZnWJl+QoBAPRHBAARAAAAAAAAAAAAAACAAeViAQBlbmdpbmVzL1YxMS0zNi5weVBLBQYAAAAACAAIANABAAANbgIAAAA='
+    '8hiWF2icJVjiSCCZHLgC3oPeMKBMvgRC1FfDSY7vImzK/wFQSwECFAMUAAAACAC0Uo1dSIfBPiUAAAAjAAAAEAAAAAAAAAAAAAAAgAEAAAAAcmVxdWlyZW1l'
+    'bnRzLnR4dFBLAQIUAxQAAAAIALRSjV2rirEzDQUAAM4IAAAJAAAAAAAAAAAAAACAAVMAAABSRUFETUUubWRQSwECFAMUAAAACAC0Uo1d6uiK/60TAADpLQAA'
+    'BwAAAAAAAAAAAAAAgAGHBQAAbWFpbi5weVBLAQIUAxQAAAAIALRSjV2LKhg6VQcAAG8TAAAJAAAAAAAAAAAAAACAAVkZAAB3b3JrZXIucHlQSwECFAMUAAAA'
+    'CAC0Uo1dr+3OX5YAAADyAAAADQAAAAAAAAAAAAAAgAHVIAAAbWFuaWZlc3QuanNvblBLAQIUAxQAAAAIALRSjV3TwUw1GQAAABcAAAAIAAAAAAAAAAAAAACA'
+    'AZYhAABQcm9jZmlsZVBLAQIUAxQAAAAIALVSjV0MZ/kz4UABAKc0BQARAAAAAAAAAAAAAACAAdUhAABlbmdpbmVzL1M0OS01NC5weVBLAQIUAxQAAAAIALVS'
+    'jV1ZnWJl+QoBAPRHBAARAAAAAAAAAAAAAACAAeViAQBlbmdpbmVzL1YxMS0zNi5weVBLBQYAAAAACAAIANABAAANbgIAAAA='
 )
 
 def series(rows):
@@ -1879,18 +1879,59 @@ def volume_confirmation(c, symbol, now, diagnostics=None):
         return statistics.mean(recent)/avg,sum(v>=avg for v in recent)
     except (ValueError,KeyError,TypeError,OverflowError):return fail('mum ayrıştırma hatası')
 
+def flow25(trades, now):
+    rows=[]
+    for x in trades:
+        try:
+            t=float(x['date']); t=t/1000 if t>1e11 else t
+            p=float(x['price']); a=float(x['amount'])
+            if all(math.isfinite(v) for v in (t,p,a)) and p>0 and a>0 and t<=now+2:rows.append((t,p,a))
+        except (KeyError,ValueError,TypeError):continue
+    rows.sort()
+    if len(rows)<5 or now-rows[-1][0]>15:return {}
+    out={}
+    for sec in (10,20,60,180,300,900):
+        if rows[0][0]>now-sec:continue
+        part=[x for x in rows if now-sec<=x[0]<=now]
+        if not part:continue
+        out['flow_tl_'+str(sec)]=sum(p*a for t,p,a in part)
+        if sec>=60:out['trade_volume_'+str(sec//60)]=out['flow_tl_'+str(sec)]
+    if rows[0][0]<=now-60:
+        recent=[x for x in rows if now-20<=x[0]<=now]; base=[x for x in rows if now-60<=x[0]<now-20]
+        b=sum(p*a for t,p,a in base)
+        if b>0 and len(recent)>=3:
+            out['flow_ratio']=2*sum(p*a for t,p,a in recent)/b
+            up=down=0.; prev=None; direction=0
+            for t,p,a in rows:
+                if prev is not None and p!=prev:direction=1 if p>prev else -1
+                if now-20<=t<=now:
+                    if direction>0:up+=p*a
+                    elif direction<0:down+=p*a
+                prev=p
+            if up+down>0:out['flow_buy_proxy']=up/(up+down)
+            out['flow_steps']=sum(b[1]>a[1] for a,b in zip(recent,recent[1:]))
+    return out
+
+def flow_route25(f):
+    # Experimental independent short route; missing inputs never pass.
+    return (f.get('flow_ratio',0)>=3 and f.get('flow_tl_20',0)>=10000 and
+            f.get('flow_buy_proxy',0)>=.70 and f.get('flow_steps',0)>=2 and
+            f.get('book_ratio',0)>=1.2 and 0<=f.get('spread',99)<=.35 and
+            .25<=f.get('60',-99)<=2 and f.get('drawdown',-99)>=-.45 and
+            f.get('up_steps',0)>=2 and f.get('distinct_prices',0)>=3)
+
 def trade_volume(c,symbol,now):
     # Only count intervals fully covered by the returned trade history.
     try:
         status,body,_=c.fetch('https://api.btcturk.com/api/v2/trades?pairSymbol='+symbol+'&last=50')
         if status!=200:return {}
-        trades=json.loads(body)['data']; unique={}
+        trades=json.loads(body)['data']; snapshot=flow25(trades,now); unique={}
         for x in trades:
             t=float(x['date']); t=t/1000 if t>1e11 else t
             a=float(x['amount']); p=float(x['price']); ident=x.get('id',x.get('tradeId',x.get('trade_id')))
             if ident is None or not all(math.isfinite(v) for v in (t,a,p)) or a<=0 or p<=0 or t>now+5:continue
             unique[str(ident)]=(t,a*p)
-        if not unique:return {}
+        if not unique:return snapshot
         with c.connect() as db:
             db.executemany('insert or ignore into v18_trades values(?,?,?,?)',[(symbol,i,t,v) for i,(t,v) in unique.items()])
             db.execute('delete from v18_trades where t<?',(now-7200,))
@@ -1905,7 +1946,7 @@ def trade_volume(c,symbol,now):
             if merged and a<=merged[-1][1]:merged[-1][1]=max(b,merged[-1][1])
             else:merged.append([a,b])
         end=int(now)//60*60
-        out={}
+        out=dict(snapshot)
         for m in (1,3,5,15):
             if any(a<=end-m*60 and b>=end for a,b in merged):out['trade_volume_'+str(m)]=sum(v for t,v in rows if end-m*60<=t<end)
         if any(a<=end-1200 and b>=end for a,b in merged):
@@ -1922,7 +1963,7 @@ def elapsed(t,ht):
 def v19_features(live, sources):
     out={}
     for prefix, data in [('p',live)]+list(sources.items()):
-        for k in ('60','180','300','900','3600','rel5','btc_rel5','hold','drawdown','up_steps','accel','book_ratio','tick_buy_proxy','volume_ratio','volume_cont','trade_ratio','trade_cont','spread','kod_oneri_kalite','kod_oneri_genel_norm','devam_gucu','radar_skoru','adx','d3','d5','kalicilik_skoru','neden_ana_sayi','coin_btc_60','coin_piyasa_60','hacim_hizlaniyor','lider_gucleniyor'):
+        for k in ('60','180','300','900','3600','rel5','btc_rel5','hold','drawdown','up_steps','accel','book_ratio','tick_buy_proxy','volume_ratio','volume_cont','trade_ratio','trade_cont','flow_ratio','flow_tl_20','flow_buy_proxy','flow_steps','spread','kod_oneri_kalite','kod_oneri_genel_norm','devam_gucu','radar_skoru','adx','d3','d5','kalicilik_skoru','neden_ana_sayi','coin_btc_60','coin_piyasa_60','hacim_hizlaniyor','lider_gucleniyor'):
             try:
                 v=float(data[k])
                 if math.isfinite(v):out[prefix+':'+k]=v
@@ -2182,10 +2223,10 @@ def install_brain(c):
                         if abs(p/float(src['price'])-1)<=.008:sources[name]=src
                     except (KeyError,ValueError,TypeError,ZeroDivisionError):pass
             with c.connect() as db:
-                recent=db.execute('select features from brain_v15_research where symbol=? and t between ? and ? order by t desc limit 1',(s,t-90,t)).fetchone()
+                recent=db.execute('select features from brain_v15_research where symbol=? and t between ? and ? order by t desc limit 1',(s,t-25,now)).fetchone()
             if recent:
                 rf=json.loads(recent[0])
-                for k in ('accel','book_ratio','tick_buy_proxy','volume_ratio','volume_cont','trade_ratio','trade_cont','spread'):
+                for k in ('accel','book_ratio','tick_buy_proxy','volume_ratio','volume_cont','trade_ratio','trade_cont','flow_ratio','flow_tl_20','flow_buy_proxy','flow_steps','spread'):
                     if k in rf:live[k]=rf[k]
             combined=v19_features(live,sources)
             if live.get('up_steps',0)<2 or live.get('distinct_prices',0)<3:
@@ -2214,6 +2255,7 @@ def install_brain(c):
             if alt:local.append((r,'Bağımsız alternatif devam',alt,0,0))
             strength=price_strength(live,r,profiles)
             if strength:local.append((r,'Bağımsız fiyat gücü',strength,0,0))
+            if flow_route25(live):local.append((r,'Bağımsız işlem akışı',5,0,0))
             with c.connect() as db:
                 db.execute('insert or replace into brain_v10_trace values(?,?,?,?)',(t,s,reason,p))
                 for rr,route,goal,_,_ in local:
@@ -2229,21 +2271,21 @@ def install_brain(c):
                 with c.connect() as db:
                     if db.execute('select 1 from brain_alert where symbol=? and t>?',(s,now-48*3600)).fetchone():break
                 # All routes, including learned rules, must pass live quality and volume.
-                if not profile.startswith('Özgün ') and independent_decision(live,r,profiles)[0] is None and profile not in ('S49 seçici','V11 seçici','Bağımsız alternatif devam','Bağımsız fiyat gücü'):
+                if not profile.startswith('Özgün ') and independent_decision(live,r,profiles)[0] is None and profile not in ('S49 seçici','V11 seçici','Bağımsız alternatif devam','Bağımsız fiyat gücü','Bağımsız işlem akışı'):
                     with c.connect() as db:db.execute('insert or replace into brain_v10_trace values(?,?,?,?)',(t,s,'Canlı momentum/koruma yetersiz',p))
                     break
                 if not profile.startswith('Özgün ') and not volume_checked and (checks>=4 or now-volume_attempts.get(s,0)<60):
                     audit(t,s,p,r,profile,live,'Hacim kontrol sırası');continue
                 learned_route=profile.startswith('Özgün ')
                 vol=cached_vol
-                if not learned_route and not volume_checked:
+                if not learned_route and profile!='Bağımsız işlem akışı' and not volume_checked:
                     checks+=1; volume_attempts[s]=now
                     vol=volume_confirmation(c,s,now,volume_diag)
                     live.update(trade_volume(c,s,now))
                     cached_vol=vol; volume_checked=True
                 if vol is None and 'trade_ratio' in live:vol=(live['trade_ratio'],live['trade_cont'])
                 alt_ok=alternative_decision(live,r,profiles) is not None
-                if not learned_route and (vol is None or vol[0]<2.0 or vol[1]<3):
+                if not learned_route and profile!='Bağımsız işlem akışı' and (vol is None or vol[0]<2.0 or vol[1]<3):
                     if vol is None and price_strength(live,r,profiles) and profile.startswith('Bağımsız ') and live.get('up_steps',0)>=2 and live.get('distinct_prices',0)>=3 and r!='Bozuluyor':
                         profile='Bağımsız fiyat gücü'; target=price_strength(live,r,profiles)
                     elif alt_ok and live.get('up_steps',0)>=2 and (vol is None or (vol[0]>=1.2 and vol[1]>=2)):
@@ -2260,6 +2302,9 @@ def install_brain(c):
                     pending=db.execute('select t,price from v23_pending where symbol=?',(s,)).fetchone()
                     if not pending or now-pending[0]>120:
                         db.execute('insert or replace into v23_pending values(?,?,?)',(s,now,p)); pending=(now,p)
+                        prior=db.execute('select t,price from ticks where symbol=? and t between ? and ? order by t',(s,now-40,now)).fetchall()
+                        if len(prior)>=3 and persistence23(prior,prior[0][1])=='teyit':
+                            pending=prior[0];db.execute('insert or replace into v23_pending values(?,?,?)',(s,*pending))
                     points=db.execute('select t,price from ticks where symbol=? and t>=? order by t',(s,pending[0])).fetchall()
                     gate=persistence23(points,pending[1])
                     if gate!='teyit':
@@ -2287,12 +2332,13 @@ def install_brain(c):
                     detail+=f'\nKod Kalitesi: {f.get("kod_oneri_kalite")} | Genel Güç: {f.get("kod_oneri_genel_norm")} | Devam Gücü: {f.get("devam_gucu")} | Neden: {f.get("neden_ana_sayi")}'
                 elif learned_route:detail+='\nV19 zamansal doğrulanmış kural; gelecek başarı garantisi yok'
                 else:detail+='\nBağımsız seçici yol; başlangıç eşikleri deneysel'
+                if profile=='Bağımsız işlem akışı':detail+=f'\n20sn işlem: {live.get("flow_tl_20",0):,.0f} TL | akış {live.get("flow_ratio",0):.2f}x | tahmini alıcı %{100*live.get("flow_buy_proxy",0):.1f}'
                 detail+='\nKarar desteği (ön aday): '+', '.join(supporters[:6])
                 with c.connect() as db:db.execute('insert or ignore into v21_route_obs values(?,?,?,?,?,?)',(t,s,p,r,profile,target))
                 try:
                     if send_entry(s,t,f'{title}\n{s[:-3]} | 🟢 AL\n💰 Fiyat: {p:.8g} TL\n🕒 AL: {tr_clock(t)} TR\nPiyasa: {r} | {profile}\n🎯 Hedef: +%{target}\n{detail}\nGerçek emir yok.'):
                         with c.connect() as db:db.execute('insert or ignore into brain_alert values(?,?,?,?,?,?)',(s,target,t,p,r,profile))
-                        with c.connect() as db:db.execute('insert or ignore into brain_alert_version values(?,?,?)',(s,t,'V24'))
+                        with c.connect() as db:db.execute('insert or ignore into brain_alert_version values(?,?,?)',(s,t,'V25'))
                         if learned_route:
                             with c.connect() as db:db.execute('insert or ignore into v19_rule_alert values(?,?,?)',(s,t,profile[6:]))
                         audit(t,s,p,r,profile,live,'AL',vol)
@@ -2328,7 +2374,7 @@ def install_brain(c):
             n=len(rs)
             if not n:return 'n=0'
             return f'n={n} | temiz +3/5/10/20 '+ '/'.join(f'%{100*sum(x[0][i] for x in rs)/n:.0f}' for i in range(4))+f' | yanlış %{100*sum(x[1] for x in rs)/n:.0f} | tepe/dip {statistics.mean(x[2] for x in rs):+.1f}/{statistics.mean(x[3] for x in rs):+.1f}'
-        lines=[f'🧠 V24 GELİŞEN AKILLI BEYİN / SEÇİCİ FIRSAT | {hours} saat','1. S49 / V11 REFERANS | temiz hedef: -2.5 öncesi; örneklenmiş fiyat']
+        lines=[f'🧠 V25 GELİŞEN AKILLI BEYİN / SEÇİCİ FIRSAT | {hours} saat','1. S49 / V11 REFERANS | temiz hedef: -2.5 öncesi; örneklenmiş fiyat']
         for name,ss in [('S49',[x[1:] for x in sig if x[0]=="S49-54"]),('V11',[x[1:] for x in sig if x[0]=="V11-36"]),('S49 V12',[x[1:4] for x in paths if x[4]=='V12']),('Yeni beyin AL (geçmiş dahil)',brain_signals),('V16 AL',v16_signals),('V17 AL',v17_signals)]:
             lines.append(f'{name} | yeni {sum(t>=start for t,s,p in ss)}')
             for h in (1,3,6,12,24,48):
@@ -2349,7 +2395,7 @@ def install_brain(c):
                     db.execute('insert or ignore into brain_v17_outcome values(?,?,?,?,?,?)',(sym,t,h,json.dumps(o[4]),json.dumps(o[5]),int(o[1])))
         lines.append('V19 | HAM / TEMİZ HEDEF | +3/5/7/10/15/20/30/50 | birikimli, örneklenmiş fiyat')
         lines.append('Ham: hedef görüldü; temiz: -%2.5 öncesi. Eksik geçmiş başarı paydasına girmez.')
-        for label,subset in [('Tüm geçmiş',all_alerts),('V17', [a for a in all_alerts if a[4]=='V17']),('V18', [a for a in all_alerts if a[4]=='V18']),('V19', [a for a in all_alerts if a[4]=='V19']),('V20', [a for a in all_alerts if a[4]=='V20']),('V21', [a for a in all_alerts if a[4]=='V21']),('V22', [a for a in all_alerts if a[4]=='V22']),('V23', [a for a in all_alerts if a[4]=='V23']),('V24', [a for a in all_alerts if a[4]=='V24']),('Kısa vadeli', [a for a in all_alerts if a[3]==5]),('Uzun vadeli',[a for a in all_alerts if a[3]>5])]:
+        for label,subset in [('Tüm geçmiş',all_alerts),('V17', [a for a in all_alerts if a[4]=='V17']),('V18', [a for a in all_alerts if a[4]=='V18']),('V19', [a for a in all_alerts if a[4]=='V19']),('V20', [a for a in all_alerts if a[4]=='V20']),('V21', [a for a in all_alerts if a[4]=='V21']),('V22', [a for a in all_alerts if a[4]=='V22']),('V23', [a for a in all_alerts if a[4]=='V23']),('V24', [a for a in all_alerts if a[4]=='V24']),('V25', [a for a in all_alerts if a[4]=='V25']),('Kısa vadeli', [a for a in all_alerts if a[3]==5]),('Uzun vadeli',[a for a in all_alerts if a[3]>5])]:
             lines.append(label+' | toplam AL '+str(len(subset)))
             for h in (1,3,6,12,24,48):
                 eligible=[a for a in subset if a[0]+h*3600<=now]
@@ -2554,7 +2600,7 @@ def install_brain(c):
                 data.append((t,sym,json.loads(raw),hit,not hit and o[3]<=-2.5))
             rules19=[]
             with c.connect() as db:db.execute('insert or replace into meta values(?,?)',(f'v23_learning_{h}',json.dumps({'valid':len(data),'missing':missing19,'time':now})))
-            if data and missing19/(len(data)+missing19)<=.05:
+            if data and missing19/(len(data)+missing19)<=.25:
                 for scope in ("s49","v11","p","joint"):
                     found=v19_learn(data,h,target,scope)
                     lines.append(f"{scope} | {h}sa | doğrulanan {len(found)}")
@@ -2593,7 +2639,7 @@ def install_brain(c):
         token=os.getenv('BOT_TOKEN','')
         if not token or not chats():return False
         for chat in chats():
-            response=requests.post(f'https://api.telegram.org/bot{token}/sendDocument',data={'chat_id':chat,'caption':f'V24 | {hours} saat | TXT raporu'},files={'document':(f'V24_Rapor_{hours}saat_{int(now)}.txt',full.encode(),'text/plain')},timeout=45)
+            response=requests.post(f'https://api.telegram.org/bot{token}/sendDocument',data={'chat_id':chat,'caption':f'V25 | {hours} saat | TXT raporu'},files={'document':(f'V25_Rapor_{hours}saat_{int(now)}.txt',full.encode(),'text/plain')},timeout=45)
             response.raise_for_status()
             if not response.json().get('ok'):return False
         return True
@@ -2601,9 +2647,9 @@ def install_brain(c):
 
 if __name__=='__main__':
     import base64,io,zipfile,tempfile,pathlib,sys,importlib.util
-    print('V24 başlangıç: paket açılıyor',flush=True)
+    print('V25 başlangıç: paket açılıyor',flush=True)
     root=pathlib.Path(tempfile.mkdtemp(prefix='brain8_'))
     with zipfile.ZipFile(io.BytesIO(base64.b64decode(PAYLOAD,validate=True))) as z:z.extractall(root)
     sys.path.insert(0,str(root)); spec=importlib.util.spec_from_file_location('brain_core',root/'main.py'); core=importlib.util.module_from_spec(spec); spec.loader.exec_module(core)
-    print('V24 SQLite ve çekirdek hazır; kurulum başlıyor',flush=True)
+    print('V25 SQLite ve çekirdek hazır; kurulum başlıyor',flush=True)
     install_brain(core); core.main()
