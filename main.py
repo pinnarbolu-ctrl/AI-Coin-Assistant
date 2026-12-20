@@ -38,6 +38,7 @@ class Bot:
         self.db.executescript('''CREATE TABLE IF NOT EXISTS decisions(t INTEGER,s TEXT,p REAL,rule TEXT,status TEXT,detail TEXT,PRIMARY KEY(t,s,rule)); CREATE TABLE IF NOT EXISTS watch(s TEXT PRIMARY KEY,t INTEGER,p REAL,rule TEXT,next INTEGER); CREATE TABLE IF NOT EXISTS trials(t INTEGER,s TEXT,rule TEXT,p REAL,peak REAL DEFAULT 0,dip REAL DEFAULT 0,first TEXT DEFAULT '',PRIMARY KEY(t,s,rule));''')
         self.h=defaultdict(lambda:deque(maxlen=9000));self.last={};self.pending={};self.tick=0
         now=int(time.time())
+        if not self.db.execute("SELECT 1 FROM meta WHERE k='report_v33'").fetchone():self.mark('report_v33',now);self.db.commit()
         for t,s,p,v in self.db.execute('SELECT t,s,p,v FROM samples WHERE t>=? ORDER BY t',(now-90000,)):self.h[s].append((t,p,v))
         for s,t in self.db.execute('SELECT s,max(t) FROM signals WHERE sent=1 GROUP BY s'):self.last[s]=t
     def due(self,k,t,interval):
@@ -77,11 +78,14 @@ class Bot:
         f['breakout']=len(base)>=25 and base[-1][0]-base[0][0]>=300 and pct(max(x[1] for x in base),min(x[1] for x in base))<=4 and pct(h[-1][1],max(x[1] for x in base))>=.15
         return f
     def flow(self,s):
+        self.flow_reason=None
         book=data('orderbook',{'pairSymbol':s,'limit':10});b=book['bids'][:10];a=book['asks'][:10]
-        b=[(num(x[0]),num(x[1])) for x in b];a=[(num(x[0]),num(x[1])) for x in a]
-        if not a or not b or min(a[0]+b[0])<=0:return None
+        def level(x):
+            return (num(x.get('price',x.get('P'))),num(x.get('amount',x.get('A')))) if isinstance(x,dict) else (num(x[0]),num(x[1]))
+        b=[level(x) for x in b];a=[level(x) for x in a]
+        if not a or not b or min(a[0]+b[0])<=0:self.flow_reason="geçersiz emir defteri";return None
         av=sum(p*q for p,q in a);bv=sum(p*q for p,q in b)
-        if av<=0 or a[0][0]<b[0][0]:return None
+        if av<=0 or a[0][0]<b[0][0]:self.flow_reason="geçersiz derinlik/spread";return None
         trades=data('trades',{'pairSymbol':s,'last':50});now=time.time();rows=[]
         for x in trades:
             ts=num(x.get('date'));ts=ts/1000 if ts>1e11 else ts;p=num(x.get('price'));q=num(x.get('amount'))
@@ -89,19 +93,21 @@ class Bot:
         rows.sort();buy=sell=0;prev=None;direction=0;halves=[0.,0.];known=total=0.
         for ts,p,q in rows:
             total+=p*q
-            if prev is not None:
-                if p!=prev:direction=1 if p>prev else -1
+            if prev is None:direction=1 if p>=(a[0][0]+b[0][0])/2 else -1
+            if direction or prev is not None:
+                if prev is not None and p!=prev:direction=1 if p>prev else -1
                 if direction:
                     known+=p*q;halves[int(ts>=now-10)]+=direction*p*q
                     if direction>0:buy+=p*q
                     else:sell+=p*q
             prev=p
-        if len(rows)<5 or buy+sell<=0 or total<=0:return None
+        if len(rows)<5 or buy+sell<=0 or total<=0:
+            self.flow_reason=f"20sn işlem={len(rows)}/5; API işlem={len(trades)}; yönlü tutar={buy+sell:.2f} TL";return None
         return {'buyer':buy/(buy+sell),'depth':bv/av,'spread':pct(a[0][0],b[0][0]),'net':buy-sell,'coverage':known/total,'continuity':min(halves)>0,'pullback':pct(rows[-1][1],max(x[1] for x in rows)),'last':rows[-1][1]}
     def record(self,t,s,p,rule,status,detail):
         self.db.execute('INSERT OR REPLACE INTO decisions VALUES(?,?,?,?,?,?)',(t,s,p,rule,status,json.dumps(detail,ensure_ascii=False)))
     def checks(self,r,f,p):
-        if not f:return {'veri': [None,'geçerli işlem akışı',False]}
+        if not f:return {'veri': [getattr(self,'flow_reason',None),'geçerli işlem akışı',False]}
         buyer,depth,spread=(.85,1.4,.25) if 'ani elit' in r else (.65,1.2,.30)
         return {k:[v,req,bool(ok)] for k,v,req,ok in (
             ('alıcı',f['buyer'],buyer,f['buyer']>=buyer),('derinlik',f['depth'],depth,f['depth']>=depth),
@@ -110,9 +116,14 @@ class Bot:
             ('geri çekilme',f['pullback'],-.30,f['pullback']>=-.30),('fiyat farkı',abs(pct(f['last'],p)),.30,abs(pct(f['last'],p))<=.30))}
     def confirm(self,r,f,p):
         return all(x[2] for x in self.checks(r,f,p).values())
+    def technical(self,r,f,g):
+        if not f or not -.5<=g<=2:return False
+        try:return RULES[r](f) and f['d20']>=0 and f['d10']>=0
+        except (TypeError,KeyError):return False
     def alert(self,t,s,p,rule,flow):
         self.db.execute('INSERT INTO signals(t,s,p,rule) VALUES(?,?,?,?)',(t,s,p,rule));self.db.commit()
-        sent=send(f'🟢 BEYİN V31 — {s[:-3]}\n{rule}\nFiyat: {p:g} TL\nTahmini alıcı: %{flow["buyer"]*100:.1f} | Derinlik: {flow["depth"]:.2f}x\nNet alış tahmini: {flow["net"]:+,.0f} TL | Spread: %{flow["spread"]:.2f}\nGiriş akışı teyitli; deneysel, emir yok.')
+        info=(f'Tahmini alıcı: %{flow["buyer"]*100:.1f} | Derinlik: {flow["depth"]:.2f}x' if flow else 'İşlem akışı teyitsiz; teknik fırsat, giriş garantisi yok.')
+        sent=send(f'🟢 BEYİN V33 — {s[:-3]}\n{rule}\nFiyat: {p:g} TL\n{info}\nDeneysel, emir yok.')
         self.db.execute('UPDATE signals SET sent=? WHERE s=? AND t=?',(int(sent),s,t))
         if sent:self.last[s]=t
         return sent
@@ -159,14 +170,23 @@ class Bot:
             if t-ts>330 or g>2 or g< -1:
                 self.record(t,s,prices[s],r,'expired' if t-ts>330 else 'price_limit',{'change':g,'age':t-ts});self.db.execute('DELETE FROM watch WHERE s=?',(s,));continue
             if nxt<=t:candidates.append((s,ts,price,r))
+        remaining=[]
+        for s,ts,price,r in candidates:
+            passed=[k for k in r.split(' + ') if not k.startswith('V11') and self.technical(k,fs.get(s),pct(prices[s],price))]
+            if passed:
+                sent=self.alert(t,s,prices[s],' + '.join(passed),None)
+                self.record(t,s,prices[s],r,'technical_sent' if sent else 'telegram_failed',{'rules':passed})
+                self.db.execute('DELETE FROM watch WHERE s=?',(s,))
+            else:remaining.append((s,ts,price,r))
+        candidates=remaining
         for s,ts,price,r in candidates[4:]:
             self.record(t,s,prices[s],r,"quota",{"position":candidates.index((s,ts,price,r))+1,"limit":4})
         for s,ts,price,r in candidates[:4]:
-            error=None
+            error=None;self.flow_reason=None
             try:flow=self.flow(s)
             except Exception as e:
-                print('Flow error',s,type(e).__name__,flush=True);flow=None;error=type(e).__name__
-            passed=[k for k in r.split(' + ') if self.confirm(k,flow,prices[s])]
+                print('Flow error',s,type(e).__name__,flush=True);flow=None;error=type(e).__name__;self.flow_reason=error
+            passed=[k for k in r.split(' + ') if (self.confirm(k,flow,prices[s]) if k.startswith('V11') else self.technical(k,fs.get(s),g=pct(prices[s],price)))]
             detail={'flow':flow,'error':error,'checks':{k:self.checks(k,flow,prices[s]) for k in r.split(' + ')}}
             self.record(t,s,prices[s],r,'confirmed' if passed else 'api_error' if error else 'missing_flow' if not flow else 'flow_wait',detail)
             if passed:
@@ -181,57 +201,30 @@ class Bot:
                 ranked=sorted([(g,s) for s in prices if s!='BTCTRY' and (g:=self.change(s,t,w)) is not None and g>0],reverse=True)[:10]
                 self.db.executemany('INSERT OR REPLACE INTO ranks VALUES(?,?,?,?)',[(t,w,s,g) for g,s in ranked])
             self.mark('rank',t)
-        if self.due('report',t,3600) and self.db.execute('SELECT count(*) FROM ranks').fetchone()[0]>0:self.report(t);self.mark('report',t)
+        if self.due('report_v33',t,86400):
+            if self.report(t):self.mark('report_v33',t)
         if self.due('cleanup',t,3600):
             self.db.execute('DELETE FROM samples WHERE t<?',(t-8*86400,));self.db.execute('DELETE FROM obs WHERE t<?',(t-8*86400,));self.db.execute('DELETE FROM ranks WHERE t<?',(t-8*86400,));self.db.execute('DELETE FROM decisions WHERE t<?',(t-8*86400,));self.db.execute('DELETE FROM trials WHERE t<?',(t-8*86400,));self.mark('cleanup',t)
         self.db.commit()
     def report(self,t):
-        lines=['🧠 V31 TOP10 — saatlik araştırma','Sıralama: son 5dk örneği, yalnız pozitifler.']
+        start=t-86400
+        n=self.db.execute('SELECT count(*) FROM signals WHERE sent=1 AND t>=?',(start,)).fetchone()[0]
+        done=self.db.execute('SELECT first FROM signals WHERE sent=1 AND t BETWEEN ? AND ?',(start-86400,start)).fetchall()
+        lines=['🧠 V33 — günlük özet',f'24sa bildirim: {n}',f'24sa süresi dolan: {len(done)} | temiz +5: {sum(x[0]=="win" for x in done)} | önce -2.5: {sum(x[0]=="loss" for x in done)}']
         for w in WINDOWS:
             rt=self.db.execute('SELECT max(t) FROM ranks WHERE w=?',(w,)).fetchone()[0]
             if rt is None:continue
-            ranks=self.db.execute('SELECT s,gain FROM ranks WHERE t=? AND w=? ORDER BY gain DESC',(rt,w)).fetchall();hit=0;miss=[]
-            for s,g in ranks:
-                sig=self.db.execute('SELECT p FROM signals WHERE s=? AND sent=1 AND t BETWEEN ? AND ? ORDER BY t LIMIT 1',(s,rt-w,rt)).fetchone()
-                if sig:hit+=1
-                else:
-                    obs=self.db.execute('SELECT rules FROM obs WHERE s=? AND t BETWEEN ? AND ?',(s,rt-w,rt)).fetchall();reason='aday oluştu, canlı teyit/kota yok' if any(json.loads(x[0]) for x in obs) else 'kural yok' if obs else 'veri eksik';miss.append(f'{s[:-3]} +{g:.1f}% ({reason})')
-            lines.append(f'{w//3600}sa: {hit}/{len(ranks)} bildirim | kaçan: '+', '.join(miss))
-        rows=self.db.execute('SELECT rule,first,peak,dip FROM signals WHERE sent=1 AND t BETWEEN ? AND ?',(t-7*86400,t-86400)).fetchall();lines.append(f'24sa tamamlanan (7g): {len(rows)} | temiz +5: {sum(x[1]=="win" for x in rows)} | önce -2.5: {sum(x[1]=="loss" for x in rows)}')
-        for r,n,wins,losses in self.db.execute("SELECT rule,count(*),sum(first='win'),sum(first='loss') FROM trials WHERE t BETWEEN ? AND ? GROUP BY rule",(t-7*86400,t-10800)):
-            lines.append(f'Gölge 3sa {r}: n={n} | temiz +5 {wins} | yanlış {losses}')
-        send('\n'.join(lines))
-        for w in WINDOWS:
-            rt=self.db.execute('SELECT max(t) FROM ranks WHERE w=?',(w,)).fetchone()[0]
-            if rt is None:continue
-            details=[]
-            for sym,g in self.db.execute('SELECT s,gain FROM ranks WHERE t=? AND w=? ORDER BY gain DESC',(rt,w)):
-                if self.db.execute('SELECT 1 FROM signals WHERE s=? AND sent=1 AND t BETWEEN ? AND ?',(sym,rt-w,rt)).fetchone():continue
-                ds=self.db.execute('SELECT t,p,rule,status,detail FROM decisions WHERE s=? AND t BETWEEN ? AND ? ORDER BY t',(sym,rt-w,rt)).fetchall()
-                if not ds:continue
-                first=next((x for x in ds if x[3]=='candidate'),ds[0]);ts,p,r,_,_=first
-                prices=self.db.execute('SELECT p FROM samples WHERE s=? AND t BETWEEN ? AND ? ORDER BY t',(sym,ts,rt)).fetchall()
-                moves=[pct(x[0],p) for x in prices];out=next(('temiz +5' if x>=5 else 'önce -2.5' for x in moves if x>=5 or x<=-2.5),'hedef yok')
-                counts=defaultdict(int)
-                for x in ds:counts[x[3]]+=1
-                detail=f'{sym[:-3]} +{g:.1f}% | ilk {time.strftime("%H:%M:%S",time.gmtime(ts+10800))} TR {p:g} | {r} | tepe {max(moves,default=0):+.2f}% dip {min(moves,default=0):+.2f}% | {out}\n'+', '.join(f'{k}:{v}' for k,v in counts.items())
-                checked=[x for x in ds if json.loads(x[4] or '{}') and isinstance(json.loads(x[4]),dict) and 'checks' in json.loads(x[4])]
-                if checked:
-                    best=min(checked,key=lambda x:min(sum(not v[2] for v in c.values()) for c in json.loads(x[4])['checks'].values()))
-                    checks=json.loads(best[4])['checks']
-                    for rule,c in checks.items():
-                        fails=[f'{k}={v[0]:.3g}' if isinstance(v[0],(int,float)) else f'{k}={v[0]}' for k,v in c.items() if not v[2]]
-                        req=[f'{k}:{v[1]}' for k,v in c.items() if not v[2]]
-                        detail+='\n'+rule+': '+(', '.join(fails) or 'geçti')+' | eşik '+', '.join(req)
-                        if len(fails)==1 and 'veri' not in c:
-                            future=[pct(x[0],best[1]) for x in self.db.execute('SELECT p FROM samples WHERE s=? AND t BETWEEN ? AND ? ORDER BY t',(sym,best[0],rt))]
-                            result=next(('temiz +5' if x>=5 else 'önce -2.5' for x in future if x>=5 or x<=-2.5),'hedef yok')
-                            detail+=' | tek kapı gevşetme gölgesi: '+result
-                details.append(detail)
-            for d in details:send(f'🔎 V31 {w//3600}sa kaçış analizi\n'+d)
+            ranks=self.db.execute('SELECT s,gain FROM ranks WHERE t=? AND w=? ORDER BY gain DESC',(rt,w)).fetchall()
+            missed=[(sym,g) for sym,g in ranks if not self.db.execute('SELECT 1 FROM signals WHERE s=? AND sent=1 AND t BETWEEN ? AND ?',(sym,rt-w,rt)).fetchone()]
+            lines.append(f'{w//3600}sa ilk 10: {len(ranks)-len(missed)}/{len(ranks)}'+(' | kaçan: '+', '.join(f'{sym[:-3]} +%{g:.1f}' for sym,g in missed[:2]) if missed else ''))
+        counts=self.db.execute("SELECT status,count(DISTINCT s) FROM decisions WHERE t>=? AND status IN ('missing_flow','api_error','quota','flow_wait','price_limit','expired','telegram_failed') GROUP BY status ORDER BY count(DISTINCT s) DESC",(start,)).fetchall()
+        labels={'missing_flow':'işlem akışı eksik','api_error':'API hatası','quota':'kota','flow_wait':'alış teyidi yetersiz','price_limit':'fiyat sınırı','expired':'süre doldu','telegram_failed':'Telegram hatası'}
+        lines.append('Sorunlar (coin sayısı, örtüşebilir): '+(', '.join(f'{labels[k]} {v}' for k,v in counts[:3]) or 'kayıt yok'))
+        lines.append('Öneri: '+('işlem akışı kayıtlarını incele' if any(k in ('missing_flow','api_error') for k,v in counts) else 'kazanan ve kaçan adayları karşılaştır'))
+        return send('\n'.join(lines))
 
 def main():
-    bot=Bot();send('🧠 V31 bağımsız beyin başladı. Emir kapalı. Ani yollar kısa ısınma; uzun yollar yeterli geçmiş bekler.')
+    bot=Bot();send('🧠 V33 bağımsız beyin başladı. Emir kapalı. Ani yollar kısa ısınma; uzun yollar yeterli geçmiş bekler.')
     while True:
         start=time.monotonic()
         try:bot.scan(int(time.time()),data('ticker'))
