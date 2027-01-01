@@ -5,13 +5,24 @@ from sklearn.ensemble import HistGradientBoostingRegressor,HistGradientBoostingC
 logging.basicConfig(level=logging.INFO)
 ROOT=Path(os.getenv('DATA_DIR','./data')); ROOT.mkdir(parents=True,exist_ok=True)
 FEE=float(os.getenv('FEE','0.002')); DAYS=int(os.getenv('HISTORY_DAYS','180'))
-TOKEN=os.getenv('TELEGRAM_BOT_TOKEN',''); CHAT=os.getenv('TELEGRAM_CHAT_ID','')
+TOKEN=(os.getenv('BOT_TOKEN') or os.getenv('TELEGRAM_BOT_TOKEN') or '').strip()
+import re
+CHAT_IDS=list(dict.fromkeys(re.findall(r'-?\d+', os.getenv('CHAT_IDS') or os.getenv('TELEGRAM_CHAT_ID') or '')))
 
 def notify(s):
     logging.info(s)
-    if TOKEN and CHAT:
-        try: requests.post(f'https://api.telegram.org/bot{TOKEN}/sendMessage',json={'chat_id':CHAT,'text':s},timeout=15).raise_for_status()
-        except requests.RequestException: logging.exception('Telegram')
+    if not TOKEN or not CHAT_IDS:
+        logging.warning('Telegram configuration missing: BOT_TOKEN / CHAT_IDS')
+        return
+    for chat in CHAT_IDS:
+        try:
+            r=requests.post(f'https://api.telegram.org/bot{TOKEN}/sendMessage',json={'chat_id':chat,'text':s},timeout=15)
+            if r.ok and r.json().get('ok'):
+                logging.info('Telegram send OK')
+            else:
+                logging.warning('Telegram send failed: HTTP %s',r.status_code)
+        except (requests.RequestException, ValueError):
+            logging.warning('Telegram connection or response error')
 
 def candles(symbol):
     end=int(time.time()); start=end-DAYS*86400; rows=[]
