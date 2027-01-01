@@ -11,7 +11,7 @@ def get(url,params=None):
 
 def collect():
     db=sqlite3.connect(DB,timeout=30); db.execute('create table if not exists snapshots(t integer primary key, payload text)'); db.commit()
-    previous=None; seen=set(); trades=[]; global_data={}; last_global=0
+    previous=None; seen=set(); trades=[]; global_data={}; last_global=0; last_health=0
     while True:
         start=time.time()
         try:
@@ -25,14 +25,14 @@ def collect():
                     old=previous[name]; new=dict(side.tolist()); common=old.keys() & new.keys(); f[name+'_change']=sum((new[k]-old[k])*k for k in common)/max(sum(k*v for k,v in old.items()),1e-12)
             previous={'bid':dict(bids.tolist()),'ask':dict(asks.tolist())}
             try:
-                rows=get(API+'/trades',{'pairSymbol':'ENJTRY','last':100})['data']
+                rows=get(API+'/trades',{'pairSymbol':'ENJTRY','last':50})['data']
                 for r in rows:
-                    key=r.get('id',r.get('tradeId'))
+                    key=r.get('tid',r.get('id',r.get('tradeId')))
                     if key is None or key in seen: continue
                     seen.add(key); ts=float(r['date']); ts=ts/1000 if ts>1e11 else ts
                     side=str(r.get('side','')).lower(); trades.append((ts,float(r['price'])*float(r['amount']),side))
                 trades=[r for r in trades if r[0]>=start-900]
-                if len(seen)>100000: seen={r.get('id',r.get('tradeId')) for r in rows}
+                if len(seen)>100000: seen={r.get('tid',r.get('id',r.get('tradeId'))) for r in rows}
                 for n in (60,180,300,900):
                     subset=[r for r in trades if r[0]>=start-n]; f[f'trade_value{n}']=sum(r[1] for r in subset); f[f'trade_count{n}']=len(subset)
                     # Side semantics must be verified before treating it as aggressor flow.
@@ -40,12 +40,11 @@ def collect():
             if start-last_global>=60:
                 last_global=start; global_data={}
                 try:
-                    q=get('https://api.binance.com/api/v3/ticker/24hr',{'symbol':'ENJUSDT'}); global_data={'global_enj':float(q['lastPrice']),'global_change':float(q['priceChangePercent'])}
-                    fx=get(API+'/ticker',{'pairSymbol':'USDTTRY'})['data'][0]; global_data['basis']=mid/(global_data['global_enj']*float(fx['last']))-1
-                except Exception: logging.warning('Global feed unavailable')
-                try:
                     rows=get(API+'/ticker')['data']; changes=[float(r['dailyPercent']) for r in rows if str(r.get('pair','')).endswith('TRY') and r.get('pair') not in ('USDTTRY','USDCTRY')]; global_data['breadth']=float(np.mean(np.array(changes)>0)); global_data['market_median']=float(np.median(changes))
                 except Exception: logging.warning('Market feed unavailable')
+            if start-last_health>=60:
+                logging.info('BTCTURK ENJ book OK | bids=%s asks=%s mid=%.6f | trades_60s=%s | market=%s',len(bids),len(asks),mid,f.get('trade_count60','UNAVAILABLE'), 'OK' if 'breadth' in global_data else 'UNAVAILABLE')
+                last_health=start
             f.update(global_data); db.execute('insert or replace into snapshots values (?,?)',(int(start),json.dumps(f))); db.commit()
         except Exception: logging.exception('Collector error')
         time.sleep(max(1,3-(time.time()-start)))
