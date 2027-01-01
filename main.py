@@ -67,6 +67,7 @@ def features(e,b):
 original=core.features; core.features=features
 if __name__=='__main__':
     threading.Thread(target=collect,daemon=True).start()
+    core.notify('🟢 V13 ENJ PRO başlatıldı | BTCTürk ENJ/TRY | Tahmin ve veri toplama modu; gerçek emir yok.')
     while True:
         try: core.run()
         except Exception: logging.exception('Forecast error')
