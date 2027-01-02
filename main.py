@@ -22,7 +22,7 @@ def collect():
             for name,side in [('bid',bids),('ask',asks)]:
                 f[name+'_wall']=float(np.max(side[:,1])/max(np.median(side[:,1]),1e-12)); f[name+'_depth']=float((side[:,0]*side[:,1]).sum())
                 if previous is not None:
-                    old=previous[name]; new=dict(side.tolist()); common=old.keys() & new.keys(); f[name+'_change']=sum((new[k]-old[k])*k for k in common)/max(sum(k*v for k,v in old.items()),1e-12)
+                    old=previous[name]; new=dict(side.tolist()); common=old.keys() | new.keys(); f[name+'_change']=sum((new.get(k,0)-old.get(k,0))*k for k in common)/max(sum(k*v for k,v in old.items()),1e-12)
             previous={'bid':dict(bids.tolist()),'ask':dict(asks.tolist())}
             try:
                 rows=get(API+'/trades',{'pairSymbol':'ENJTRY','last':50})['data']
@@ -59,8 +59,8 @@ def features(e,b):
 original=core.features; core.features=features
 if __name__=='__main__':
     threading.Thread(target=collect,daemon=True).start()
-    core.notify('🟢 V13.1 ENJ PRO başlatıldı | BTCTürk ENJ/TRY | Tahmin ve veri toplama modu; gerçek emir yok.')
+    core.notify('🟢 V13.2 ENJ PRO başlatıldı | BTCTürk ENJ/TRY | Tahmin ve veri toplama modu; gerçek emir yok.')
     while True:
         try: __import__("engine").run()
         except Exception: logging.exception('Forecast error')
-        time.sleep(60)
+        time.sleep(10)
