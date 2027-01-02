@@ -54,21 +54,13 @@ def features(e,b):
     tr=pd.concat([e.h-e.l,(e.h-c.shift()).abs(),(e.l-c.shift()).abs()],axis=1).max(axis=1); atr=tr.ewm(alpha=1/14).mean(); x['atr']=atr/c
     u=e.h.diff(); d=-e.l.diff(); plus=u.where((u>d)&(u>0),0).ewm(alpha=1/14).mean()/atr; minus=d.where((d>u)&(d>0),0).ewm(alpha=1/14).mean()/atr; x['adx']=((plus-minus).abs()/(plus+minus)).ewm(alpha=1/14).mean()*100
     for n in (12,24,72): x[f'support{n}']=c/e.l.rolling(n).min()-1; x[f'resistance{n}']=e.h.rolling(n).max()/c-1
-    try:
-        with sqlite3.connect(DB,timeout=30) as db: rows=db.execute('select t,payload from snapshots order by t').fetchall()
-        if rows:
-            m=pd.DataFrame([{'t':t,**json.loads(p)} for t,p in rows]).set_index('t').sort_index(); m.index=pd.to_datetime(m.index,unit='s',utc=True); minute=m.resample('1min').last()
-            for n in (1,3,5,15): minute[f'mom{n}']=minute.mid.pct_change(n,fill_method=None)
-            h=minute.resample('1h').last(); h.index=h.index.astype('int64')//10**9; coverage=minute.mid.resample('1h').count(); h.loc[coverage.values<45,:]=np.nan
-            if h.mid.notna().sum()>=720: x=x.join(h.drop(columns=['mid']).add_prefix('micro_'))
-    except Exception: logging.exception('Micro feature join')
     return x.replace([np.inf,-np.inf],np.nan)
 
 original=core.features; core.features=features
 if __name__=='__main__':
     threading.Thread(target=collect,daemon=True).start()
-    core.notify('🟢 V13 ENJ PRO başlatıldı | BTCTürk ENJ/TRY | Tahmin ve veri toplama modu; gerçek emir yok.')
+    core.notify('🟢 V13.1 ENJ PRO başlatıldı | BTCTürk ENJ/TRY | Tahmin ve veri toplama modu; gerçek emir yok.')
     while True:
-        try: core.run()
+        try: __import__("engine").run()
         except Exception: logging.exception('Forecast error')
-        time.sleep(max(30,3600-time.time()%3600+20))
+        time.sleep(60)
