@@ -58,9 +58,14 @@ def features(e,b):
 
 original=core.features; core.features=features
 if __name__=='__main__':
+    import engine, burst
+    if not callable(getattr(engine, 'run', None)) or not callable(getattr(burst, 'run', None)):
+        raise RuntimeError('Incompatible engine.py or burst.py: deploy matching V13.5 files')
+    logging.info('V13.5 modules OK: engine=%s burst=%s', engine.__file__, burst.__file__)
     threading.Thread(target=collect,daemon=True).start()
-    core.notify('🟢 V13.2 ENJ PRO başlatıldı | BTCTürk ENJ/TRY | Tahmin ve veri toplama modu; gerçek emir yok.')
+    threading.Thread(target=burst.run,daemon=True).start()
+    core.notify('🟢 V13.5 ENJ PRO başlatıldı | BTCTürk ENJ/TRY | Tahmin ve veri toplama modu; gerçek emir yok.')
     while True:
-        try: __import__("engine").run()
+        try: engine.run()
         except Exception: logging.exception('Forecast error')
         time.sleep(10)
