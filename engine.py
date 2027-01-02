@@ -1,100 +1,68 @@
-import time,json,sqlite3,logging,math
+import time, json, sqlite3, logging, threading, os
 import numpy as np
 import pandas as pd
-import base as c
-from datetime import datetime,timezone,timedelta
-TZ=timezone(timedelta(hours=3))
-DB=c.ROOT/'evaluation.sqlite'
-def stamp(t): return datetime.fromtimestamp(t,TZ).strftime('%d.%m %H:%M')
-def micro():
-    with sqlite3.connect(c.ROOT/'micro.sqlite',timeout=30) as db:
-        rows=db.execute('select t,payload from snapshots where t>=? order by t',(time.time()-1800,)).fetchall()
-    if not rows or time.time()-rows[-1][0]>30:return None
-    a=pd.DataFrame([{'t':t,**json.loads(p)} for t,p in rows]); last=a.iloc[-1]; out={'mid':float(last.mid),'imb':float(a.imb10.tail(20).mean()),'spread':float(last.spread),'bid':float(last.bid_depth),'ask':float(last.ask_depth)}
-    for n in (1,3,5,15):
-        old=a[a.t<=last.t-n*60]; out[f'mom{n}']=float(last.mid/old.iloc[-1].mid-1) if len(old) and last.t-n*60-old.iloc[-1].t<=30 else None
-    out['bid_change']=float(a.bid_depth.iloc[-1]/a.bid_depth.iloc[0]-1) if a.bid_depth.iloc[0]>0 else 0; out['ask_change']=float(a.ask_depth.iloc[-1]/a.ask_depth.iloc[0]-1) if a.ask_depth.iloc[0]>0 else 0; out['count']=last.get('trade_count60',None); out['breadth']=last.get('breadth',None)
-    return out
+import requests
+import base as core
+DB=core.ROOT/'micro.sqlite'
+API='https://api.btcturk.com/api/v2'
 
-def hourly():
-    now_hour=int(time.time()//3600)*3600
-    if DB.exists():
-        with sqlite3.connect(DB) as check:
-            if check.execute("select 1 from sqlite_master where name='forecasts'").fetchone() and check.execute('select 1 from forecasts where t=?',(now_hour,)).fetchone(): return
-    e=c.candles('ENJTRY'); b=c.candles('BTCTRY'); x=c.features(e,b); y=c.targets(e); idx=y.dropna().index.intersection(x.index[72:]); t=int(e.index[-1])+3600
-    if len(idx)<1000 or not 0<=time.time()-t<3600: raise ValueError('Geçmiş veri yetersiz veya mum güncel değil')
-    with sqlite3.connect(DB) as db:
-        db.execute('create table if not exists forecasts(t integer primary key, created real, ref real, pred text, actual text)')
-        db.execute('create table if not exists paper(mode text primary key, entry real, equity real, trades integer, wins integer)')
-        for mode in ('dynamic','fixed5'): db.execute('insert or ignore into paper values (?,null,1,0,0)',(mode,))
-        for ts,ref,p in db.execute('select t,ref,pred from forecasts where actual is null').fetchall():
-            if ts not in e.index: continue
-            bar=e.loc[ts]; r=json.loads(p); a={'green':int(bar.c>bar.o),'high':float(bar.h),'low':float(bar.l),'close':float(bar.c),'open':float(bar.o),'correct':int((r['green']>=.5)==(bar.c>bar.o))}
-            db.execute('update forecasts set actual=? where t=?',(json.dumps(a),ts))
-        if db.execute('select 1 from forecasts where t=?',(t,)).fetchone():return
-        r=c.fit_predict(x.loc[idx],y.loc[idx],x.iloc[[-1]]).iloc[0].to_dict(); ref=float(e.c.iloc[-1]); r={k:float(v) for k,v in r.items()}; r['high']=max(r['high'],r['open'],r['close']); r['low']=min(r['low'],r['open'],r['close']); r['p3']=min(r['p1'],r['p3']); r['p5']=min(r['p3'],r['p5']); r['p10']=min(r['p5'],r['p10'])
-        try:m=micro()
-        except Exception:logging.exception('Micro');m=None
-        action=[]
-        r['micro']=m; r['flow_score']=flow(m); r['combined_score']=combine(r['green'],m); db.execute('insert into forecasts values (?,?,?,?,null)',(t,time.time(),ref,json.dumps(r)))
-        done=db.execute('select t,ref,pred,actual from forecasts where actual is not null order by t desc').fetchall(); lines=[]
-        if done:
-            ts,rr,pp,aa=done[0]; pp=json.loads(pp); aa=json.loads(aa); lines=[f'Önceki {stamp(ts)}: '+('Yön doğru' if aa['correct'] else 'Yön yanlış'),f'Gerçek tepe/dip/kapanış: {aa["high"]:.4f} / {aa["low"]:.4f} / {aa["close"]:.4f}', 'Fiyat hatası (tepe/dip/kapanış): '+ ' / '.join(f'%{abs(rr*(1+pp[k])/aa[k]-1)*100:.2f}' for k in ('high','low','close')),f'Yön başarısı: {sum(json.loads(z[3])["correct"] for z in done)}/{len(done)}']
-        else:lines=['Henüz tamamlanan V13.2 tahmini yok.']
-        def prob(k):
-            return f'%{r[k]*100:.1f}' if r[k]>=.001 else '<%0,1'
-        pressure = ('Güçlü satış' if m['imb']<=-.35 else 'Satış' if m['imb']<-.1 else 'Güçlü alış' if m['imb']>=.35 else 'Alış' if m['imb']>.1 else 'Dengeli') if m else 'Veri bekleniyor'
-        msg=[f'🧠 ENJ | {stamp(t)}–{stamp(t+3600)[-5:]}',f'Fiyat (son kapanış): {ref:.4f} TL',f'🟢 Yeşil %{r["green"]*100:.0f} | 🔴 Kırmızı %{(1-r["green"])*100:.0f}', '', 'Tahmini mum:']
-        msg += [f'{label}: {ref*(1+r[k]):.4f} ({r[k]*100:+.2f}%)' for k,label in [('high','Tepe'),('low','Dip'),('close','Kapanış')]]
-        msg += ['', 'Yükseliş ihtimali: '+ ' | '.join(f'+%{n}: {prob(k)}' for n,k in [(1,'p1'),(3,'p3'),(5,'p5')]),f'Emir baskısı: {pressure}']
-        positions=db.execute('select mode,entry from paper where entry is not null').fetchall()
-        msg.append('Sanal durum: '+ ('Açık pozisyon' if positions else '🟡 BEKLE'))
-        if done:
-            wins=sum(json.loads(z[3])['correct'] for z in done)
-            msg += [f'Önceki tahmin: '+('Yön doğru ✓' if aa['correct'] else 'Yön yanlış ✗'),f'Toplam başarı: {wins}/{len(done)} (%{100*wins/len(done):.0f})']
-        else: msg.append('Başarı: Henüz tamamlanan tahmin yok')
-        logging.info('V13.2 hourly details: %s | paper=%s',json.dumps(r),db.execute('select * from paper').fetchall())
-        db.commit(); c.notify('\n'.join(msg))
+def get(url,params=None):
+    r=requests.get(url,params=params,timeout=8); r.raise_for_status(); return r.json()
 
-def flow(m):
-    if not m:return None
-    # Directional heuristic, not a calibrated probability.
-    return float(np.clip(.5+.35*m['imb']+4*(m['mom3'] or 0)+.08*np.tanh(m['bid_change']-m['ask_change']),0,1))
+def collect():
+    db=sqlite3.connect(DB,timeout=30); db.execute('create table if not exists snapshots(t integer primary key, payload text)'); db.commit()
+    previous=None; seen=set(); trades=[]; global_data={}; last_global=0; last_health=0
+    while True:
+        start=time.time()
+        try:
+            book=get(API+'/orderbook',{'pairSymbol':'ENJTRY','limit':100})['data']; bids=np.asarray(book['bids'],float); asks=np.asarray(book['asks'],float)
+            mid=(bids[0,0]+asks[0,0])/2; f={'mid':mid,'spread':(asks[0,0]-bids[0,0])/mid}
+            for n in (5,10,25):
+                b=(bids[:n,0]*bids[:n,1]).sum(); a=(asks[:n,0]*asks[:n,1]).sum(); f[f'imb{n}']=(b-a)/max(b+a,1e-12)
+            for name,side in [('bid',bids),('ask',asks)]:
+                f[name+'_wall']=float(np.max(side[:,1])/max(np.median(side[:,1]),1e-12)); f[name+'_depth']=float((side[:,0]*side[:,1]).sum())
+                if previous is not None:
+                    old=previous[name]; new=dict(side.tolist()); common=old.keys() | new.keys(); f[name+'_change']=sum((new.get(k,0)-old.get(k,0))*k for k in common)/max(sum(k*v for k,v in old.items()),1e-12)
+            previous={'bid':dict(bids.tolist()),'ask':dict(asks.tolist())}
+            try:
+                rows=get(API+'/trades',{'pairSymbol':'ENJTRY','last':50})['data']
+                for r in rows:
+                    key=r.get('tid',r.get('id',r.get('tradeId')))
+                    if key is None or key in seen: continue
+                    seen.add(key); ts=float(r['date']); ts=ts/1000 if ts>1e11 else ts
+                    side=str(r.get('side','')).lower(); trades.append((ts,float(r['price'])*float(r['amount']),side))
+                trades=[r for r in trades if r[0]>=start-900]
+                if len(seen)>100000: seen={r.get('tid',r.get('id',r.get('tradeId'))) for r in rows}
+                for n in (60,180,300,900):
+                    subset=[r for r in trades if r[0]>=start-n]; f[f'trade_value{n}']=sum(r[1] for r in subset); f[f'trade_count{n}']=len(subset)
+                    # Side semantics must be verified before treating it as aggressor flow.
+            except Exception: logging.warning('Trade feed unavailable',exc_info=True)
+            if start-last_global>=60:
+                last_global=start; global_data={}
+                try:
+                    rows=get(API+'/ticker')['data']; changes=[float(r['dailyPercent']) for r in rows if str(r.get('pair','')).endswith('TRY') and r.get('pair') not in ('USDTTRY','USDCTRY')]; global_data['breadth']=float(np.mean(np.array(changes)>0)); global_data['market_median']=float(np.median(changes))
+                except Exception: logging.warning('Market feed unavailable')
+            if start-last_health>=60:
+                logging.info('BTCTURK ENJ book OK | bids=%s asks=%s mid=%.6f | trades_60s=%s | market=%s',len(bids),len(asks),mid,f.get('trade_count60','UNAVAILABLE'), 'OK' if 'breadth' in global_data else 'UNAVAILABLE')
+                last_health=start
+            f.update(global_data); db.execute('insert or replace into snapshots values (?,?)',(int(start),json.dumps(f))); db.commit()
+        except Exception: logging.exception('Collector error')
+        time.sleep(max(1,3-(time.time()-start)))
 
-def combine(p,m):
-    return .65*p+.35*flow(m) if m else p
+def features(e,b):
+    x=original(e,b); c=e.c; delta=c.diff(); up=delta.clip(lower=0).ewm(alpha=1/14,adjust=False).mean(); down=(-delta.clip(upper=0)).ewm(alpha=1/14,adjust=False).mean(); x['rsi']=100*up/(up+down); x['macd']=(c.ewm(span=12).mean()-c.ewm(span=26).mean())/c
+    tr=pd.concat([e.h-e.l,(e.h-c.shift()).abs(),(e.l-c.shift()).abs()],axis=1).max(axis=1); atr=tr.ewm(alpha=1/14).mean(); x['atr']=atr/c
+    u=e.h.diff(); d=-e.l.diff(); plus=u.where((u>d)&(u>0),0).ewm(alpha=1/14).mean()/atr; minus=d.where((d>u)&(d>0),0).ewm(alpha=1/14).mean()/atr; x['adx']=((plus-minus).abs()/(plus+minus)).ewm(alpha=1/14).mean()*100
+    for n in (12,24,72): x[f'support{n}']=c/e.l.rolling(n).min()-1; x[f'resistance{n}']=e.h.rolling(n).max()/c-1
+    return x.replace([np.inf,-np.inf],np.nan)
 
-def run():
-    # Check live exits before any potentially slow historical API calls.
-    if DB.exists():
-        try: live()
-        except Exception: logging.exception('Live evaluation')
-    hourly()
-
-def live():
-    m=micro()
-    if not m:return
-    now=time.time(); slot=int(now//180)*180; hour=int(now//3600)*3600
-    messages=[]
-    with sqlite3.connect(DB,timeout=30) as db:
-        db.execute('create table if not exists updates132(t integer primary key, hour integer, mid real, candle real, flow real, combined real, actual integer)')
-        row=db.execute('select pred,ref from forecasts where t=?',(hour,)).fetchone()
-        if not row:return
-        r=json.loads(row[0]); ref=row[1]; score=combine(r['green'],m); fs=flow(m)
-        fresh=db.execute('insert or ignore into updates132 values (?,?,?,?,?,?,null)',(slot,hour,m['mid'],r['green'],fs,score)).rowcount
-        # All three scores evaluated against the same eventual candle direction.
-        for h,a in db.execute('select t,actual from forecasts where actual is not null'):
-            db.execute('update updates132 set actual=? where hour=? and actual is null',(json.loads(a)['green'],h))
-        ask=m['mid']*(1+m['spread']/2); bid=m['mid']*(1-m['spread']/2)
-        buy=fresh and m['spread']<.01 and score>=.60 and fs>=.55 and m['mom3'] is not None and m['mom3']>0 and ref*(1+r['close'])/ask-1>2*c.FEE+.002
-        for mode,entry,eq,n,w in db.execute('select * from paper').fetchall():
-            sell=entry is not None and ((mode=='fixed5' and bid>=entry*1.05) or (mode=='dynamic' and (score<.45 or m['imb']<-.2)))
-            if sell:
-                gain=bid/entry*(1-c.FEE)**2; eq*=gain;n+=1;w+=int(gain>1);entry=None;messages.append(f'{mode}: SANAL SAT {bid:.4f} | Net %{(gain-1)*100:+.2f}')
-            elif entry is None and buy:
-                entry=ask;messages.append(f'{mode}: SANAL AL {ask:.4f}')
-            db.execute('update paper set entry=?,equity=?,trades=?,wins=? where mode=?',(entry,eq,n,w,mode))
-        if fresh:
-            logging.info('V13.2 update candle=%.3f flow_score=%.3f combined_score=%.3f',r['green'],fs,score)
-        db.commit()
-    if messages:c.notify('ENJ | SANAL İŞLEM\n'+ '\n'.join(messages))
+original=core.features; core.features=features
+if __name__=='__main__':
+    threading.Thread(target=collect,daemon=True).start()
+    import burst
+    threading.Thread(target=burst.run,daemon=True).start()
+    core.notify('🟢 V13.4 ENJ PRO başlatıldı | BTCTürk ENJ/TRY | Tahmin ve veri toplama modu; gerçek emir yok.')
+    while True:
+        try: __import__("engine").run()
+        except Exception: logging.exception('Forecast error')
+        time.sleep(10)
